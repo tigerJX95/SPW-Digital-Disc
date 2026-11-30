@@ -50,9 +50,11 @@ public class GeneratedDiscFinishTest {
   check(middle>80&&middle<150&&inner>middle+20&&outer>middle+20&&inner<250&&outer<255,"two defined silver bevels around a lightly translucent hub field");
   var dark=render(420,0xff101820,false,0);
   int rim=dark.bitmap.getRGB(center+radius-2,210);
-  int rimLight=rim>>8&255;
-  check(rimLight>220,"the original bright white rim is visible on dark artwork");
-  check(dark.bitmap.getRGB(center+radius-5,210)==0xff101820,"narrow rim leaves artwork near the edge intact");
+  int rimAlpha=rim>>>24;
+  check(rimAlpha>0&&rimAlpha<128,"background must show through the glass rim");
+  check(rim==render(420,0xfffafafa,false,0).bitmap.getRGB(center+radius-2,210),
+      "opaque cover pixels must stop before the glass");
+  check(dark.bitmap.getRGB(center+radius-7,210)==0xff101820,"narrow rim leaves artwork near the edge intact");
   for(float progress:new float[]{.25f,.5f,.75f,1}){
    var moving=new RootRasterTest.Raster(840,420);
    RootRenderer.paint(moving.scope,1,(s,w,h)->{},(s,x,y,d)->false,moving::path,progress,100,true,FrontRendererTest.layer(),0);
@@ -67,6 +69,7 @@ public class GeneratedDiscFinishTest {
   }
   checkPreparedArtwork();
   checkRotatingRim();
+  checkOutlineReuse();
   checkCoverCdHub();
   System.out.println("PASS generated finish: "+cases+" size/color/layer/rotation cases, unchanged artwork body and cover, translucent hole, white spindle, bounded rim, translucent annulus and untouched local artwork");
  }
@@ -100,25 +103,26 @@ public class GeneratedDiscFinishTest {
     };
     RootRenderer.paint(view.scope,1,(scope,w,h)->paintSwatches(view,w,h),disc,view::path,1,100,false,null,angle);
    }
-   int ridge=0,field=0;
+   int ridge=0,field=0,outerLip=0;
    for(int y=0;y<side;y++)for(int x=side;x<side*2;x++){
     int before=base.bitmap.getRGB(x,y),after=glazed.bitmap.getRGB(x,y);
     double dx=(x+.5-cx)/radius,dy=(y+.5-cy)/radius;
     double r=Math.hypot(dx,dy);
     if(before!=after){
-     check(r>.123&&r<.207,"glaze must stay between the hole and the original silver rim");
+     check(r>.123&&r<.223,"polish must stay inside the original hub perimeter");
      if(r>.128&&r<.142)ridge++;
      if(r>.15&&r<.19)field++;
+     if(r>.209&&r<.216)outerLip++;
     }
     if(r>.128&&r<.20){
-     int tx=(int)((dx/.42+.5)*texture.getWidth()),ty=(int)((dy/.42+.5)*texture.getHeight());
+     int tx=(int)((dx/.448+.5)*texture.getWidth()),ty=(int)((dy/.448+.5)*texture.getHeight());
      int texel=texture.getRGB(tx,ty);
      double alpha=(texel>>>24)/255.;
      double expected=(before&255)*(1-alpha)+(texel&255)*alpha;
      check(Math.abs((after&255)-expected)<4,"hub light must stay fixed through artwork rotation");
     }
    }
-   check(ridge>200&&field>1000,"both the raised inner lip and curved reflection must be visible");
+   check(ridge>200&&field>1000&&outerLip>200,"both the raised inner lip and curved reflection must be visible");
    base.graphics.dispose();glazed.graphics.dispose();
   }
   System.out.println("PASS curved CD hub and shallow relief: live and cached art, fixed lighting at three angles");
@@ -185,6 +189,20 @@ public class GeneratedDiscFinishTest {
   return raster;
  }
 
+ private static void checkOutlineReuse()throws Exception{
+  var raster=new RootRasterTest.Raster(840,420);
+  var layer=new RootRenderer.CoverLayer();
+  var ready=new RootRenderer.Disc(){
+   public boolean draw(DrawScope s,float x,float y,float d){return false;}
+   public boolean drawCoverCd(DrawScope s,float x,float y,float d){return true;}
+  };
+  for(int pass=0;pass<60;pass++){
+   boolean trimmed=pass>=30;
+   RootRenderer.paint(raster.scope,2,raster::source,ready,raster::path,1,100,false,null,pass*6f,
+       DiscSettings.Style.CD,DiscSettings.VinylColor.BLUE,trimmed,DiscSettings.ReelColor.DEFAULT,layer,0);
+   check(raster.masks.size()==(trimmed?2:1),"reuse CD outline until the actual disc radius changes");
+  }
+ }
  private static void checkRotatingRim()throws Exception{
   int side=400,cx=600,cy=200,radius=196;
   var prepared=new RootRasterTest.Raster(radius*2,radius*2);
@@ -198,7 +216,7 @@ public class GeneratedDiscFinishTest {
     if(distance>=radius-.45){
      int pixel=upright.getRGB(x,y);
      if((pixel>>>24)>0)edgePixels++;
-     check(rotated.getRGB(x,y)==pixel,"rotation cannot move the white rim or leave pixels outside it");
+     check(rotated.getRGB(x,y)==pixel,"rotation cannot move the glass rim or leave pixels outside it");
     }
     if(distance<radius*.8&&rotated.getRGB(x,y)!=upright.getRGB(x,y))changed++;
    }

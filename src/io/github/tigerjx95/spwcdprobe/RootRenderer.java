@@ -38,6 +38,10 @@ final class RootRenderer {
  }
  static final class CoverLayer {
   private Path path;
+  private Path cdOutline;
+  private float cdClipRadius;
+  private Path cdHole;
+  private float cdHoleRadius;
   private float width,height,radius;
   private final float[] hoverMatrix=new float[16];
   float nativeScale=1f;
@@ -48,6 +52,21 @@ final class RootRenderer {
    canvas.translate(width*.5f,height*.5f);
    CONCAT.invoke(canvas,(Object)hoverMatrix);
    canvas.translate(-width*.5f,-height*.5f);
+  }
+  // Main and reflected draws share the frame's local, untransformed CD outline.
+  Path cdOutline(Supplier<Path> paths,float radius){
+   if(cdOutline==null||radius!=cdClipRadius){
+    cdOutline=oval(paths,radius);
+    cdClipRadius=radius;
+   }
+   return cdOutline;
+  }
+  Path cdHole(Supplier<Path> paths,float radius){
+   if(cdHole==null||radius!=cdHoleRadius){
+    cdHole=oval(paths,radius);
+    cdHoleRadius=radius;
+   }
+   return cdHole;
   }
   Path outline(Supplier<Path> paths,float width,float height,float radius){
    radius=Math.min(radius,Math.min(width,height)*.5f);
@@ -64,11 +83,11 @@ final class RootRenderer {
  static final int CD_FACE_COLOR=0xffdce0e3, REEL_FIT_COLOR=0xff30383e, BLACK_LABEL_COLOR=0xff252525;
  private static final Method CONCAT,CLIP,CLIP_RECT,CIRCLE,BRUSH_CIRCLE,RADIAL,LINEAR,BOX_COLOR,SIZE,INTRINSIC,DRAW;
  private static final Constructor<Stroke> STROKE;
- private record Finish(float radius,Stroke line,Stroke blankEdge,Stroke coverEdge,Brush silver,Brush rim,
+ private record Finish(float radius,Stroke line,Stroke blankEdge,Stroke coverEdge,Brush coverGlass,Brush glassLip,Brush silver,Brush rim,
      Brush hub,Brush metal,Brush innerLip,Stroke bevel,Stroke lip){}
  private record VinylFinish(float radius,DiscSettings.VinylColor color,Path grooves,Path grooveWalls,Path label,Path hole,
      Path spindleInset,Stroke grooveStroke,Stroke grooveWallStroke,Stroke rim,int rimColor,Brush surface,
-     Brush groovesLight,Brush grooveShade,Brush falloff,Brush reflection,Path reflectionClip){}
+     Brush groovesLight,Brush grooveShade,Brush falloff){}
  // Offscreen preparation owns a separate cache until it hands its brushes to the UI thread.
  static final class Finishes {
   private volatile Finish cd;
@@ -245,16 +264,22 @@ final class RootRenderer {
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,style,color,fitTrimmed,reelColor,coverLayer,coverRadius,liveFinishes);
  }
  static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,boolean fitTrimmed,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius,Finishes finishes)throws Exception{
-  style=style.forMissingCover(source.blankDisc());
   exposure=Math.max(0,Math.min(1,exposure));
   long size=(Long)SIZE.invoke(scope);float w=x(size),h=y(size),side=Math.min(h,w/DiscExposure.widthFactor(amount));
   if(side<=0||!Float.isFinite(side))return;
   // The complete group fits its independently measured width at every amount.
   float coverWidth=fittedWidth(side,aspect),coverHeight=fittedHeight(side,aspect);
+  float fraction=DiscExposure.fraction(amount);
+  if(!(exposure>0)||fraction==0){
+   cover(scope,source,paths,side,coverWidth,coverHeight,coverLayer,coverRadius);
+   return;
+  }
+  boolean blank=source.blankDisc();
+  style=style.forMissingCover(blank);
   float right=fitTrimmed?(side+coverWidth)*.5f:side;
   float discSide=fitTrimmed?Math.min(side,coverHeight):side;
   float r=discRadius(side,aspect,fitTrimmed),cy=side*.5f;
-  float travel=discSide*DiscExposure.fraction(amount);
+  float travel=discSide*fraction;
   float cx=DiscExposure.center(side,exposure,amount);
   if(fitTrimmed){
    float closed=right-r;
@@ -273,26 +298,24 @@ final class RootRenderer {
    // Front discs stay whole throughout their motion. Only the fixed Canvas
    // bounds clip them; there is no right-to-left reveal edge over the sleeve.
    CLIP_RECT.invoke(moving,front?0f:right,0f,w,side,1);
-   if(exposure>0&&DiscExposure.fraction(amount)>0){
-    boolean blended=front&&layer.begin(moving,w,side,exposure);
+   boolean blended=front&&layer.begin(moving,w,side,cx,cy,r,angle,exposure);
+   try{
+    boolean coverCd=style==DiscSettings.Style.CD&&!blank;
+    boolean drawn;
+    moving.save();
     try{
-     boolean coverCd=style==DiscSettings.Style.CD&&!source.blankDisc();
-     boolean drawn;
-     moving.save();
-     try{
-      if(angle!=0f){moving.translate(cx,cy);moving.rotate(angle);moving.translate(-cx,-cy);}
-      drawn=disc.draw(scope,cx,cy,r*2f);
-      if(!drawn&&!coverCd&&!style.vinyl()){
-       if(style.reel())reelFace(scope,cx,cy,r,reelFinish(r,paths,reelColor,finishes),style==DiscSettings.Style.REEL_COVER?source:null,aspect,angle,reelColor,disc);
-       else blankCd(scope,cx,cy,r,paths,finishes);
-      }
-     }finally{moving.restore();}
-     if(!drawn){
-      if(coverCd)coverCd(scope,source,aspect,cx,cy,r,angle,disc,paths,finishes);
-      else if(style.vinyl())vinylFace(scope,source,aspect,cx,cy,r,paths,angle,color,finishes,disc);
+     if(angle!=0f){moving.translate(cx,cy);moving.rotate(angle);moving.translate(-cx,-cy);}
+     drawn=disc.draw(scope,cx,cy,r*2f);
+     if(!drawn&&!coverCd&&!style.vinyl()){
+      if(style.reel())reelFace(scope,cx,cy,r,reelFinish(r,paths,reelColor,finishes),style==DiscSettings.Style.REEL_COVER?source:null,aspect,angle,reelColor,disc);
+      else blankCd(scope,cx,cy,r,paths,finishes,coverLayer);
      }
-    }finally{if(blended)moving.restore();}
-   }
+    }finally{moving.restore();}
+    if(!drawn){
+     if(coverCd)coverCd(scope,source,aspect,cx,cy,r,angle,disc,paths,finishes,coverLayer);
+     else if(style.vinyl())vinylFace(scope,source,aspect,cx,cy,r,paths,angle,color,finishes,disc);
+    }
+   }finally{if(blended)moving.restore();}
   }finally{moving.restore();}
   if(!front)cover(scope,source,paths,side,coverWidth,coverHeight,coverLayer,coverRadius);
  }
@@ -304,11 +327,11 @@ final class RootRenderer {
   try{
    canvas.translate(radius,radius);
    CLIP_RECT.invoke(canvas,-radius,-radius,radius,radius,1);
-   paintCdArtwork(scope,canvas,source,aspect,radius,paths,discFinish(radius,new Finishes()));
+   paintCdArtwork(scope,canvas,source,aspect,radius,paths,discFinish(radius,new Finishes()),null);
   }finally{canvas.restore();}
  }
  private static void coverCd(DrawScope scope,Source source,float aspect,float cx,float cy,float radius,float angle,
-     Disc disc,Supplier<Path> paths,Finishes finishes)throws Exception{
+     Disc disc,Supplier<Path> paths,Finishes finishes,CoverLayer coverLayer)throws Exception{
   var canvas=scope.getDrawContext().getCanvas();
   var style=discFinish(radius,finishes);
   canvas.save();
@@ -316,17 +339,20 @@ final class RootRenderer {
    canvas.translate(cx,cy);
    canvas.save();
    try{
-    // Clip in screen orientation, with the art edge tucked underneath the white rim.
-    float inset=Math.min(.75f,style.coverEdge().getWidth()*.3f);
-    CLIP.invoke(canvas,oval(paths,radius-inset),1);
+    // Tuck the print under the inner antialiased bevel so two partial pixels cannot leave a seam.
+    float edge=style.coverEdge().getWidth();
+    float overlap=Math.min(.65f,edge*.16f);
+    float clipRadius=Math.max(0f,radius-edge+overlap);
+    Path outline=coverLayer==null?oval(paths,clipRadius):coverLayer.cdOutline(paths,clipRadius);
+    CLIP.invoke(canvas,outline,1);
     if(angle!=0f)canvas.rotate(angle);
-    if(!disc.drawCoverCd(scope,0,0,radius*2))paintCdArtwork(scope,canvas,source,aspect,radius,paths,style);
+    if(!disc.drawCoverCd(scope,0,0,radius*2))paintCdArtwork(scope,canvas,source,aspect,radius,paths,style,coverLayer);
    }finally{canvas.restore();}
    // The artwork rotates beneath the fixed light. Both artwork paths use this pass.
    var hub=disc.coverCdHub();
    if(hub!=null){
     int size=hub.getWidth();
-    float scale=radius*.42f/size;
+    float scale=radius*.448f/size;
     canvas.save();
     try{
      canvas.scale(scale,scale);
@@ -337,10 +363,10 @@ final class RootRenderer {
   }finally{canvas.restore();}
  }
  private static void paintCdArtwork(DrawScope scope,Canvas canvas,Source source,float aspect,float radius,
-     Supplier<Path> paths,Finish style)throws Exception{
+     Supplier<Path> paths,Finish style,CoverLayer coverLayer)throws Exception{
   canvas.save();
   try{
-   CLIP.invoke(canvas,oval(paths,radius*CD_HOLE_RATIO),0);
+   clipCdHole(canvas,paths,radius,coverLayer);
    var artwork=source.discArtwork();
    // Fit-mode backing extends over the square raster. The round boundary is applied on screen.
    if(artwork!=null&&artwork.framing().fit())circle(scope,CD_FACE_COLOR,radius*1.42f,pack(0,0),Fill.INSTANCE);
@@ -350,14 +376,18 @@ final class RootRenderer {
   }finally{canvas.restore();}
   paintCdHole(scope,radius,pack(0,0));
  }
- private static void blankCd(DrawScope scope,float cx,float cy,float radius,Supplier<Path> paths,Finishes finishes)throws Exception{
+ private static void clipCdHole(Canvas canvas,Supplier<Path> paths,float radius,CoverLayer coverLayer)throws Exception{
+  float hole=radius*CD_HOLE_RATIO;
+  CLIP.invoke(canvas,coverLayer==null?oval(paths,hole):coverLayer.cdHole(paths,hole),0);
+ }
+ private static void blankCd(DrawScope scope,float cx,float cy,float radius,Supplier<Path> paths,Finishes finishes,CoverLayer coverLayer)throws Exception{
   var canvas=scope.getDrawContext().getCanvas();
   var style=discFinish(radius,finishes);
   canvas.save();
   try{
    canvas.translate(cx,cy);
-   CLIP.invoke(canvas,oval(paths,radius),1);
-   CLIP.invoke(canvas,oval(paths,radius*CD_HOLE_RATIO),0);
+   CLIP.invoke(canvas,coverLayer==null?oval(paths,radius):coverLayer.cdOutline(paths,radius),1);
+   clipCdHole(canvas,paths,radius,coverLayer);
    BRUSH_CIRCLE.invoke(scope,style.silver(),radius,pack(0,0),1f,Fill.INSTANCE,null,3);
    paintBlankCdRim(scope,radius,style);
    paintCdHub(scope,canvas,radius,style);
@@ -386,33 +416,20 @@ final class RootRenderer {
   boolean colored=color!=DiscSettings.VinylColor.BLACK;
   Path grooves=paths.get();
   Path grooveWalls=paths.get();
-  float grooveWidth=colored?Math.max(.72f,radius*.0033f):Math.max(.65f,Math.min(3.3f,radius*.0047f));
-  if(colored){
-   addColoredVinylGrooves(grooves,grooveWalls,radius,grooveWidth);
-  }else{
-   // Keep enough screen-space separation for grooves on small discs.
-   float recordBand=.58f;
-   int count=Math.max(1,Math.min(48,(int)(radius*recordBand/2.6f)));
-   float pitch=recordBand/count;
-   for(int ring=0;ring<count;ring++){
-    float spacingOffset=.08f*(float)Math.sin(ring*.82f);
-    float r=radius*(.397f+(ring+.5f+spacingOffset)*pitch);
-    grooves.addOval(new Rect(-r,-r,r,r),Path.Direction.Clockwise);
-    float wall=r-grooveWidth*.72f;
-    grooveWalls.addOval(new Rect(-wall,-wall,wall,wall),Path.Direction.Clockwise);
-   }
-  }
+  float grooveWidth=colored?Math.max(.72f,radius*.0033f):Math.max(.70f,Math.min(2.2f,radius*.0032f));
+  if(colored)addColoredVinylGrooves(grooves,grooveWalls,radius,grooveWidth);
+  else addBlackVinylGrooves(grooves,grooveWalls,radius,grooveWidth);
   float[] angles={0,1/12f,1/6f,1/4f,1/3f,5/12f,.5f,7/12f,2/3f,.75f,5/6f,11/12f,1};
   float depth=colored?vinylPigmentDepth(color):0f;
   Brush surface=(Brush)SWEEP.invoke(Brush.Companion,
       colored?coloredVinylBody(color,angles,depth)
-             :vinylStops(color,angles,new int[]{13,23,42,58,42,23,12,21,40,55,40,22,13},0xff,0),pack(0,0));
+             :gradientStops(angles,new int[]{0xff080809,0xff0b0b0c,0xff1a1919,0xff302e2c,0xff1b1a19,0xff0c0c0c,0xff080809,0xff0a0a0b,0xff161616,0xff2b2a29,0xff171717,0xff0b0b0c,0xff080809}),pack(0,0));
   Brush groovesLight=(Brush)SWEEP.invoke(Brush.Companion,
       colored?coloredVinylGlints(color,depth)
-             :vinylStops(color,angles,new int[]{18,31,59,85,59,32,17,29,57,84,57,30,18},0xc4,0),pack(0,0));
+             :blackVinylGlints(angles,false),pack(0,0));
   Brush grooveShade=(Brush)SWEEP.invoke(Brush.Companion,
       colored?coloredVinylGrooveShade(color,depth)
-             :vinylStops(color,angles,new int[]{7,10,17,22,17,10,7,10,16,21,16,10,7},0xba,0),pack(0,0));
+             :blackVinylGlints(angles,true),pack(0,0));
   float[] stops=colored?new float[]{0,.375f,.415f,.444f,.475f,.65f,.89f,.95f,.982f,1}
                        :new float[]{0,.38f,.54f,.71f,.87f,.98f,1};
   // Match perceptual lightness and chroma across the six translucent runout tints.
@@ -430,13 +447,34 @@ final class RootRenderer {
                                  0x36000000|runout,0x06000000|runout,0x06000000,0,0x06000000,0x1b000000,0x23000000}
                       :new int[]{0x00000000,0x00000000,0x00000000,0x12000000,0x27000000,0x45000000,0x45000000};
   Brush falloff=(Brush)RADIAL.invoke(Brush.Companion,gradientStops(stops,colors),pack(0,0),radius,0);
-  Brush reflection=colored?null:(Brush)RADIAL.invoke(Brush.Companion,
-      gradientStops(new float[]{0,.28f,.58f,.83f,1},new int[]{0x26e9e9e9,0x1de9e9e9,0x0ee9e9e9,0x04e9e9e9,0x00e9e9e9}),
-      pack(0,0),radius*.482f,0);
-  int rimColor=colored?((138+Math.round(depth*18f))<<24)|(color.shade(84)&0xffffff):color.shade(54);
+  int rimColor=colored?((138+Math.round(depth*18f))<<24)|(color.shade(84)&0xffffff):0xff272525;
   return finishes.vinyl=new VinylFinish(radius,color,grooves,grooveWalls,oval(paths,radius*.375f),oval(paths,radius*.029f),
       oval(paths,radius*.038f),stroke(grooveWidth),stroke(grooveWidth*(colored?1.08f:.82f)),
-      stroke(radius*(colored?.013f:.018f)),rimColor,surface,groovesLight,grooveShade,falloff,reflection,colored?null:oval(paths,radius));
+      stroke(radius*(colored?.013f:.012f)),rimColor,surface,groovesLight,grooveShade,falloff);
+ }
+ private static void addBlackVinylGrooves(Path grooves,Path shoulders,float radius,float width){
+  float band=radius*.58f;
+  int count=Math.max(1,Math.min(80,(int)(band/2.7f)));
+  float pitch=band/count;
+  for(int i=0;i<count;i++){
+   // Keep neighboring cuts distinct at small sizes. No random state or angle-dependent geometry.
+   float offset=(float)(.16*Math.sin(i*1.87)+.09*Math.sin(i*.59));
+   float r=radius*.397f+(i+.5f+offset)*pitch;
+   grooves.addOval(new Rect(-r,-r,r,r),Path.Direction.Clockwise);
+   // Selected groove shoulders catch a second, narrower glint within the same cut.
+   if(Math.sin(i*2.17)+.65*Math.cos(i*.67)>.42){
+    float shoulder=r-width*.48f;
+    shoulders.addOval(new Rect(-shoulder,-shoulder,shoulder,shoulder),Path.Direction.Clockwise);
+   }
+  }
+ }
+ private static kotlin.Pair<?,?>[] blackVinylGlints(float[] angles,boolean shoulder)throws Exception{
+  int[] alpha=shoulder?new int[]{0,1,13,143,21,1,0,1,11,118,15,1,0}
+                      :new int[]{4,7,28,102,34,8,4,6,22,87,27,7,4};
+  int rgb=shoulder?0xc0b5ab:0x978f89;
+  int[] colors=new int[alpha.length];
+  for(int i=0;i<colors.length;i++)colors[i]=alpha[i]<<24|rgb;
+  return gradientStops(angles,colors);
  }
  private static void addColoredVinylGrooves(Path grooves,Path grooveWalls,float radius,float width){
   // Smooth track breaks interrupt the finely spaced grooves.
@@ -461,11 +499,6 @@ final class RootRenderer {
   int lightness=(54*(rgb>>16&255)+183*(rgb>>8&255)+19*(rgb&255)+128)>>8;
   // Normalize the existing palette's lightness range. Deeper pigments keep more color over bright artwork.
   return Math.max(0f,Math.min(1f,(192-lightness)/76f));
- }
- private static kotlin.Pair<?,?>[] vinylStops(DiscSettings.VinylColor color,float[] stops,int[] levels,int alpha,int lift)throws Exception{
-  int[] colors=new int[levels.length];
-  for(int i=0;i<levels.length;i++)colors[i]=(alpha<<24)|(color.shade(Math.min(85,levels[i]+lift))&0xffffff);
-  return gradientStops(stops,colors);
  }
  private static kotlin.Pair<?,?>[] coloredVinylBody(DiscSettings.VinylColor color,float[] angles,float depth)throws Exception{
   int baseAlpha=92+Math.round(depth*13f);
@@ -511,25 +544,9 @@ final class RootRenderer {
  private static void paintVinylSurface(DrawScope scope,Canvas canvas,float radius,VinylFinish finish,Finishes finishes)throws Exception{
   long center=pack(0,0);
   BRUSH_CIRCLE.invoke(scope,finish.surface(),radius,center,1f,Fill.INSTANCE,null,3);
-  if(finish.reflection()!=null){
-   BRUSH_CIRCLE.invoke(scope,finish.falloff(),radius,center,1f,Fill.INSTANCE,null,3);
-   // The softbox and weaker bounce light share an axis. Both fade before the original runout.
-   canvas.save();
-   try{
-    CLIP.invoke(canvas,finish.reflectionClip(),1);
-    canvas.rotate(42f);
-    canvas.scale(1f,.40f);
-    canvas.translate(-radius*.93f,0);
-    BRUSH_CIRCLE.invoke(scope,finish.reflection(),radius*.482f,center,1f,Fill.INSTANCE,null,3);
-    canvas.translate(radius*1.86f,0);
-    BRUSH_CIRCLE.invoke(scope,finish.reflection(),radius*.482f,center,.42f,Fill.INSTANCE,null,3);
-   }finally{canvas.restore();}
-  }
   paintVinylGrooves(scope,canvas,finish.grooveWalls(),finish.grooveShade(),finish.grooveWallStroke(),finishes);
   paintVinylGrooves(scope,canvas,finish.grooves(),finish.groovesLight(),finish.grooveStroke(),finishes);
-  // On colored vinyl the original radial finish covers both the runout and grooves.
-  if(finish.reflection()==null)
-   BRUSH_CIRCLE.invoke(scope,finish.falloff(),radius,center,1f,Fill.INSTANCE,null,3);
+  BRUSH_CIRCLE.invoke(scope,finish.falloff(),radius,center,1f,Fill.INSTANCE,null,3);
  }
  private static void paintVinylGrooves(DrawScope scope,Canvas canvas,Path path,Brush brush,Stroke stroke,Finishes finishes)throws Exception{
   if(canvas instanceof SkiaBackedCanvas){
@@ -901,6 +918,19 @@ final class RootRenderer {
       new int[]{0xa6a6b2bb,0xdaf7f8f8,0xa5c9d3d8,0xc9f4f1eb,0xad9daab3}),
       pack(-r*.75f,-r*.65f),pack(r*.75f,r*.65f),0);
  }
+ private static Brush coverGlass(float r)throws Exception{
+  return (Brush)LINEAR.invoke(Brush.Companion,gradientStops(
+      new float[]{0,.18f,.48f,.80f,1},
+      new int[]{0x71fff6fa,0x59faf5fa,0x31eef0f4,0x26dadfe6,0x47f7f3f7}),
+      pack(-r*.50f,-r*.86f),pack(r*.50f,r*.86f),0);
+ }
+ private static Brush glassLip(float r)throws Exception{
+  // The narrow bevel catches more light than the clear band beneath it.
+  return (Brush)LINEAR.invoke(Brush.Companion,gradientStops(
+      new float[]{0,.08f,.21f,.48f,.80f,1},
+      new int[]{0xd4fffafb,0xbafff8fb,0x85fff6fb,0x55f6f4f8,0x4aeeeef5,0x81fff7fa}),
+      pack(-r*.54f,-r*.84f),pack(r*.54f,r*.84f),0);
+ }
  private static Brush hub(float r)throws Exception{
   // The transparent plastic and its two molded lips share the original radii.
   return (Brush)RADIAL.invoke(Brush.Companion,gradientStops(
@@ -924,7 +954,7 @@ final class RootRenderer {
   if(style==null||style.radius()!=r){
    float line=Math.max(.6f,Math.min(1.2f,r*.004f));
    finishes.cd=style=new Finish(r,stroke(line),stroke(Math.max(1f,Math.min(3.4f,r*.0115f))),
-       stroke(Math.max(1.2f,Math.min(5f,r*.018f))),silver(r),rim(r),hub(r),metal(r),innerLip(r),stroke(r*.005f),stroke(r*.012f));
+       stroke(Math.max(1.2f,Math.min(7.5f,r*.0215f))),coverGlass(r),glassLip(r),silver(r),rim(r),hub(r),metal(r),innerLip(r),stroke(r*.005f),stroke(r*.012f));
   }
   return style;
  }
@@ -932,9 +962,9 @@ final class RootRenderer {
   float line=style.line().getWidth(),edge=style.coverEdge().getWidth();
   var nativeCanvas=canvas instanceof SkiaBackedCanvas?SkiaBackedCanvas_skikoKt.getNativeCanvas(canvas):null;
   var paint=nativeCanvas==null?null:finishes.cdRimPaint();
-  rimCircle(scope,nativeCanvas,paint,0xeefafcfd,radius-edge*.5f,style.coverEdge());
-  rimCircle(scope,nativeCanvas,paint,0xafffffff,radius-line*.5f,style.line());
-  rimCircle(scope,nativeCanvas,paint,0x236b7480,Math.max(0,radius-edge-line*.3f),style.line());
+  BRUSH_CIRCLE.invoke(scope,style.coverGlass(),radius-edge*.5f,pack(0,0),1f,style.coverEdge(),null,3);
+  BRUSH_CIRCLE.invoke(scope,style.glassLip(),radius-line*.5f,pack(0,0),1f,style.line(),null,3);
+  rimCircle(scope,nativeCanvas,paint,0x16f2eef5,Math.max(0,radius-edge),style.line());
  }
  private static void rimCircle(DrawScope scope,org.jetbrains.skia.Canvas canvas,org.jetbrains.skia.Paint paint,
      int color,float radius,Stroke stroke)throws Exception{

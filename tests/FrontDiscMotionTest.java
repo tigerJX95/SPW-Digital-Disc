@@ -22,7 +22,7 @@ public class FrontDiscMotionTest {
   FrontDiscLayer layer=new FrontDiscLayer(()->{allocations.incrementAndGet();return paint;});
   for(int repeat=0;repeat<100;repeat++)for(float progress:new float[]{.02f,.05f,.1f,.15f,.2f,.5f,1,.1f,.05f}){
    var r=new RootRasterTest.Raster(100,100);
-   boolean saved=layer.begin(r.canvas,100,100,progress);
+   boolean saved=layer.begin(r.canvas,100,100,50,50,40,0,progress);
    r.graphics.setColor(Color.RED);r.graphics.fill(new Ellipse2D.Float(10,10,80,80));if(saved)r.canvas.restore();
    int expected=Math.round(255*FrontDiscLayer.opacity(progress));
    check(Math.abs((r.bitmap.getRGB(25,50)>>>24)-expected)<=1&&Math.abs((r.bitmap.getRGB(75,50)>>>24)-expected)<=1,"whole circle shares uniform opacity, with no moving cut edge");
@@ -30,6 +30,21 @@ public class FrontDiscMotionTest {
    check(saved==(progress<.2f),"fully visible disc does not allocate a compositing layer");
   }
   check(allocations.get()==1,"one cached paint across repeated main/reflection transitions");
+  // Check a shifted, rotating square too: rounding and the far corners must fit the layer.
+  var sample=new RootRasterTest.Raster(840,420);
+  for(float angle:new float[]{0,8,37,45,89,137,270}){
+   check(layer.begin(sample.canvas,840,420,255.25f,210f,102.9f,angle,.1f),"fade uses a layer");
+   var clip=sample.graphics.getClip();
+   check(clip.getBounds2D().getWidth()<310&&clip.getBounds2D().getHeight()<310,
+       "a half-height disc uses a local layer even when rotated");
+   double radians=Math.toRadians(angle);
+   for(int dx:new int[]{-103,103})for(int dy:new int[]{-103,103}){
+    double x=255.25+dx*Math.cos(radians)-dy*Math.sin(radians);
+    double y=210+dx*Math.sin(radians)+dy*Math.cos(radians);
+    check(clip.contains(x,y),"rotated square corner fits the compositing layer");
+   }
+   sample.canvas.restore();
+  }
   // Real production Renderer frames, including nested reflection opacity.
   for(int amount:new int[]{25,50,100})for(float progress:new float[]{.025f,.05f,.1f,.2f,.5f,1})for(boolean local:new boolean[]{false,true}){
    var frame=FrontRendererTest.render(amount,progress,true,local,true);
