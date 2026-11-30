@@ -14,7 +14,7 @@ public class RootRasterTest {
  static class Raster {
   final BufferedImage bitmap;Graphics2D graphics;final float width,height;
   record Saved(AffineTransform transform,java.awt.Shape clip,Graphics2D parent,BufferedImage layer,float alpha){}
-  final ArrayDeque<Saved> saved=new ArrayDeque<>();int circles,sourceCalls;
+  final ArrayDeque<Saved> saved=new ArrayDeque<>();int circles,sourceCalls,rectClips;
   int wordmarkStrokes,pathDraws,perspectiveTransforms;
   final Map<androidx.compose.ui.graphics.Path,java.awt.geom.Area> masks=new IdentityHashMap<>();
   final Map<androidx.compose.ui.graphics.Path,Path2D.Float> outlines=new IdentityHashMap<>();
@@ -67,6 +67,8 @@ public class RootRasterTest {
       var image=new BufferedImage((int)width,(int)height,BufferedImage.TYPE_INT_ARGB);
       var parent=graphics;saved.push(new Saved(parent.getTransform(),parent.getClip(),parent,image,((androidx.compose.ui.graphics.Paint)a[1]).getAlpha()));
       graphics=image.createGraphics();graphics.setTransform(parent.getTransform());graphics.setClip(parent.getClip());
+      var bounds=(androidx.compose.ui.geometry.Rect)a[0];
+      graphics.clip(new Rectangle2D.Float(bounds.getLeft(),bounds.getTop(),bounds.getWidth(),bounds.getHeight()));
      }
      case "restore"->{var state=saved.pop();
       if(state.parent()!=null){
@@ -84,7 +86,7 @@ public class RootRasterTest {
      }
      case "rotate"->graphics.rotate(Math.toRadians((Float)a[0]));
      case "scale"->graphics.scale((Float)a[0],(Float)a[1]);
-     case "clipRect-N_I0leg"->graphics.clip(new Rectangle2D.Float((Float)a[0],(Float)a[1],(Float)a[2]-(Float)a[0],(Float)a[3]-(Float)a[1]));
+     case "clipRect-N_I0leg"->{rectClips++;graphics.clip(new Rectangle2D.Float((Float)a[0],(Float)a[1],(Float)a[2]-(Float)a[0],(Float)a[3]-(Float)a[1]));}
      case "clipPath-mtrdD-E"->{
       var area=masks.get(a[0]);if(area==null)throw new AssertionError("unknown mask");
       if((Integer)a[1]==1)graphics.clip(area);

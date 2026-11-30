@@ -4,14 +4,20 @@
 
 Adds a digital CD presentation to Salt Player (SPW), with a complete album cover and a CD extending from its right side.
 
-Current release **v1.16.0**
+## v1.17.0 · Refine the cover CD finish, redraw classic black vinyl grooves and optimize disc rendering
 
-- The framing editor opens centered in the player. Drag the empty space above the preview to move it. The preview and footer buttons stay in place when the album list opens or closes.
-- During playback the plugin prepares the current track’s cover preview in the background. Ready artwork appears with the editor. If the track has just changed or artwork is still loading, you can use the window while the image loads.
-- Startup diagnostics identify missing permissions or the initialization step that failed. A playback state read failure and its recovery each produce one log entry per outage.
-- Startup rollback and shutdown release settings listeners and drawing hooks. If a disc surface fails to close, cleanup continues with the remaining resources.
+- Refined the glass rim, silver hub rings and reflections in the clear layer of cover CDs so the artwork meets the rim more smoothly.
+- Redrew the grooves on classic black vinyl. The evenly spaced rings give way to fine, variably spaced grooves inspired by the ebony finish. Highlights catch individual grooves at the top and bottom, fading into the dark sides. Their direction stays fixed as the center label rotates.
+- Refined fade-in and fade-out when the disc is displayed in front of the sleeve. The compositing area now follows the disc’s position and rotation angle.
+- The main view and its reflection reuse the CD rim and spindle-hole clipping paths at a given size, reducing repeated calculations during rotation.
+- When the disc is fully retracted or exposure is set to 0, only the sleeve is drawn. Disc positioning and clipping are skipped.
+- Added regression checks for front-disc fades, the rim during rotation and clipping after a window resize. Updated the Chinese and English documentation and the version shown in the bug report template.
 
 [Update history](CHANGELOG.md) (Chinese)
+
+## Roadmap
+
+V1.14.0 refines disc materials. V1.15.0–V1.17.0 focus on animation, performance and host compatibility. V1.18.0 covers the security and defect audit, V1.19.0 focuses on visual consistency and detail, and V1.20.0 covers architecture integration and long-running validation.
 
 ## Background
 
@@ -28,7 +34,8 @@ I wanted to bring this digital record experience to Salt Player: enjoying the co
 - **Primary detail page**: keeps SPW's native album cover, lyrics, and playback controls.
 - **Secondary display page**: clicking the album cover opens a larger, centered presentation of the complete cover and a CD on its right. The cover is not squeezed into half an image.
 - **Custom disc artwork**: searches the current song's directory in the default order below or the order set in plugin preferences. If a higher-priority file cannot be decoded, the next file is tried.
-- **Generated disc artwork**: when custom artwork is unavailable, a copy of the album cover fills a circular CD with a narrow white rim, translucent annular hub, translucent center hole and tiny white spindle. Two narrow silver bevels use adjacent highlights and grooves around a translucent hub field, preserving the artwork underneath; the main cover remains complete.
+- **Generated disc artwork**: when custom artwork is unavailable, a copy of the album cover fills a circular CD with a narrow glass rim that picks up the player background, translucent annular hub, translucent center hole and tiny white spindle. Two narrow silver bevels use adjacent highlights and grooves around a translucent hub field, preserving the artwork underneath; the main cover remains complete.
+- **Classic black vinyl** uses an opaque surface with fine, unevenly spaced grooves. Soft highlights along the grooves near the top and bottom fade into the dark sides. The center label rotates under fixed lighting.
 - **Open-reel tape**: choose Open-Reel Tape under Default Disc Style, then select Solid Color or Album Cover. Solid Color offers Brushed Silver, Champagne Gold, Vibrant Orange, Ivory White, Graphite Gray, Deep Wine Red, and Random, with Brushed Silver selected by default. For example, the current album dialog shows “全局默认 · 随机色开盘磁带” when the global default is open-reel tape with Random selected. The random color stays the same within an album and changes when switching albums. Available custom disc artwork takes priority.
 - **Album disc style**: Select **当前专辑盘面样式** (Current Album Disc Style) in the plugin settings to set a style for the currently playing album. Reset restores the global default for that album. Custom disc artwork takes priority.
 - **Cover cropping and disc framing**: Trim white borders on the large cover or frame the disc artwork separately on the secondary display. [See how to crop and frame artwork](#cover-cropping-and-disc-framing).
@@ -49,7 +56,7 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 
 This candidate targets the supported SPW 1.19.0 and 1.19.3 builds. For real-player test results from previous releases, see the [release history](CHANGELOG.md).
 
-1. Extract `SPW_Digital_Disc_v1.16.0.spmod` from the release ZIP. See the build instructions below to compile it yourself.
+1. Extract `SPW_Digital_Disc_v1.17.0.spmod` from the release ZIP. See the build instructions below to compile it yourself.
 2. In SPW's plugin manager, use the local plugin import option to select the `.spmod` file.
 3. Grant `class-transform` and `library-read` when prompted, enable the plugin, and restart SPW.
 4. Play a song from the local machine or an accessible network share. Click the bottom playback bar to open the primary detail page, then click the album cover to open the secondary display page.
@@ -162,7 +169,7 @@ The disc and its reflection rotate together. With playback active, acceleration 
 - If playback state cannot be read, rotation stops and logs `ROTATION_STATE_UNAVAILABLE`; artwork display retains its existing behavior.
 - Window sizes, display scaling and rapid page changes depend on host behavior. Report problems using the repository's Issue templates.
 
-### Troubleshooting in v1.16.0
+### Troubleshooting
 
 Open `cd-sample.log` in the plugin directory and copy the entries from the affected startup or playback interval.
 
@@ -245,7 +252,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.16.0.spmod
+SPW_Digital_Disc_v1.17.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.

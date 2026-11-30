@@ -18,7 +18,29 @@ public class BlankDiscTest {
   check(r.saved.isEmpty()&&r.graphics.getTransform().isIdentity(),"transforms restored");
   return r;
  }
+ static void checkClipReuse(boolean blank,boolean front)throws Exception{
+  var raster=new RootRasterTest.Raster(480,240);
+  var layer=new RootRenderer.CoverLayer();
+  RootRenderer.Source source=new RootRenderer.Source(){
+   public void draw(androidx.compose.ui.graphics.drawscope.DrawScope scope,float w,float h){raster.source(scope,w,h);}
+   public boolean blankDisc(){return blank;}
+  };
+  int[] amounts={100,0,100,100,100,100,100};
+  float[] progress={0,1,.45f,.65f,1,1,1};
+  for(int i=0;i<amounts.length;i++){
+   // A wide trimmed sleeve changes the disc radius for the last two frames.
+   float aspect=i<5?1f:2f;
+   int clips=raster.rectClips;
+   RootRenderer.paint(raster.scope,aspect,source,(s,x,y,d)->false,raster::path,progress[i],amounts[i],front,
+       FrontRendererTest.layer(),i*29f,DiscSettings.Style.CD,DiscSettings.VinylColor.BLUE,true,
+       DiscSettings.ReelColor.DEFAULT,layer,0);
+   if(i<2)check(raster.rectClips==clips,"hidden disc skips its clip for front="+front);
+   check(raster.masks.size()==(i<2?0:i<5?2:4),"outer and hole paths only rebuilt on radius change, frame "+i);
+   check(raster.saved.isEmpty(),"balanced canvas after frame "+i);
+  }
+ }
  public static void main(String[] args)throws Exception{
+  for(boolean front:new boolean[]{false,true})for(boolean blank:new boolean[]{false,true})checkClipReuse(blank,front);
   for(boolean front:new boolean[]{false,true}){
    int side=240;
    var expected=render(side,front,37,false,DiscSettings.Style.CD).bitmap;
