@@ -306,6 +306,32 @@ public class DiscSettingsTest {
   System.out.println("PASS lookup order migration, stale host snapshot isolation and exception rollback");
  }
 
+ static void defaultStyleSaveWithUnavailableHostConfig()throws Exception{
+  var file=Files.createTempDirectory("disc-default-write").resolve("config.json");
+  var unavailable=new java.util.concurrent.atomic.AtomicBoolean();
+  var manager=new Manager(file,helper(file)){
+   @Override public ConfigHelper getConfig(String name){
+    if(name.equals("config.json")&&unavailable.get())throw new IllegalStateException("injected unavailable host config");
+    return super.getConfig(name);
+   }
+  };
+  var initial=new Appearance(Style.CD,VinylColor.BLUE);
+  var replacement=new Appearance(Style.BLACK_VINYL,VinylColor.BLUE);
+  try(var settings=new DiscSettings(manager,value->{})){
+   check(settings.saveAppearance(initial),"seed default disc");
+   unavailable.set(true);
+   boolean saved=false;
+   try{saved=settings.saveAppearance(replacement);}
+   finally{unavailable.set(false);}
+   check(!saved&&settings.appearance().equals(initial),"failed save preserves the current default");
+   var disk=helper(file.resolveSibling(DiscSettings.APPEARANCE_CONFIG));
+   check("CD:BLUE".equals(disk.get(DiscSettings.STYLE_KEY,"")),"failed save preserves the stored default");
+   check(settings.saveAppearance(replacement),"retry after host configuration recovery");
+  }
+  try(var reopened=new DiscSettings(new Manager(file,helper(file)),value->{})){
+   check(reopened.appearance().equals(replacement),"retried default survives restart");
+  }
+ }
  public static void main(String[] args)throws Exception{
   Path file=Files.createTempDirectory("disc-settings").resolve("config.json");
   ConfigHelper config=helper(file);Manager manager=new Manager(file,config);var values=new ArrayList<Integer>();
@@ -331,6 +357,7 @@ public class DiscSettingsTest {
   orderMigrationAndFailedWrite();
   albumOverridesSurviveRestart();
   coverFramingSurvivesRestart();
+  defaultStyleSaveWithUnavailableHostConfig();
   largeAlbumSettingsSaveWithoutBlockingUi();
   var random=new DiscSettings.ReelRandom();
   DiscSettings.ReelColor previous=null;

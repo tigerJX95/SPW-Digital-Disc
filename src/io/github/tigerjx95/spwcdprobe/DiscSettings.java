@@ -186,6 +186,7 @@ final class DiscSettings implements AutoCloseable {
  private volatile Map<AlbumKey,Appearance> albumStyles=Map.of();
  private volatile CoverFraming coverFraming;
  private volatile List<String> localOrder=LocalDiscService.DEFAULT_NAMES;
+ private Values displayed=DEFAULT; // Published together with player settings; dialog reads run on the EDT.
  private final Consumer<Values> update;
  private final AtomicLong revision=new AtomicLong();
  private final Consumer<ConfigHelper> listener=this::changed;
@@ -201,9 +202,9 @@ final class DiscSettings implements AutoCloseable {
  }
  DiscSettings(ConfigManager manager,Consumer<Values> update,Supplier<ArtworkSource> artworkSource,Supplier<AlbumKey> playingAlbum,
      Consumer<Appearance> prepareDefault){
-  this(manager,update,artworkSource,playingAlbum,prepareDefault,(album,color)->null,new PlayingCoverPreview(entry->FramingAlbumLibrary.cover(entry,480)));
+  this(manager,update,artworkSource,()->new DiscAppearanceDialog.PlayingArtwork(playingAlbum.get(),artworkSource.get()),prepareDefault,(album,color)->null,new PlayingCoverPreview(entry->FramingAlbumLibrary.cover(entry,480)));
  }
- DiscSettings(ConfigManager manager,Consumer<Values> update,Supplier<ArtworkSource> artworkSource,Supplier<AlbumKey> playingAlbum,
+ DiscSettings(ConfigManager manager,Consumer<Values> update,Supplier<ArtworkSource> artworkSource,Supplier<DiscAppearanceDialog.PlayingArtwork> playingArtwork,
      Consumer<Appearance> prepareDefault,BiFunction<AlbumKey,VinylColor,VinylLabelEditor.Sample> labelSample,PlayingCoverPreview previews){
   this.manager=manager;this.update=update;
   try{
@@ -214,9 +215,9 @@ final class DiscSettings implements AutoCloseable {
    coverFraming=readCoverFraming();
    localOrder=readOrder(runtimeConfig);
    manager.addConfigChangeListener("config.json",listener);
-   update.accept(read(runtimeConfig));
+   publish(read(runtimeConfig));
    orderDialog=new DiscOrderDialog(this,artworkSource);
-   appearanceDialog=new DiscAppearanceDialog(this,playingAlbum,artworkSource,prepareDefault);
+   appearanceDialog=new DiscAppearanceDialog(this,playingArtwork,prepareDefault);
    framingDialog=new CoverFramingDialog(this,FramingAlbumLibrary::playingEntry,labelSample,previews);
   }catch(RuntimeException|LinkageError error){
    try{close();}catch(RuntimeException|LinkageError cleanup){if(cleanup!=error)error.addSuppressed(cleanup);}
@@ -243,6 +244,11 @@ final class DiscSettings implements AutoCloseable {
    return Boolean.parseBoolean(String.valueOf(config.get(LEGACY_TRIM_COVER_KEY,false)))
      ?CoverWhiteBorders.Mode.PAIRED:CoverWhiteBorders.Mode.OFF;
   }catch(RuntimeException invalid){return CoverWhiteBorders.Mode.OFF;}
+ }
+ Appearance displayedAppearance(){return displayed.appearance();}
+ CoverFraming displayedFraming(){
+  var saved=coverFraming;
+  return saved.mode()==null?new CoverFraming(displayed.trimCover(),saved.albums(),saved.presets()):saved;
  }
  Appearance appearance(){return appearance(manager.getConfig("config.json"));}
  private Appearance appearance(ConfigHelper config){
@@ -409,8 +415,12 @@ final class DiscSettings implements AutoCloseable {
   }catch(RuntimeException invalid){ /* Use the legacy read path if migration fails. */ }
  }
  synchronized boolean saveAppearance(Appearance appearance){
-  if(!active||!persistAppearance(appearance))return false;
-  changed(manager.getConfig("config.json"));
+  if(!active)return false;
+  ConfigHelper runtimeConfig;
+  try{runtimeConfig=manager.getConfig("config.json");}
+  catch(RuntimeException unavailable){return false;}
+  if(!persistAppearance(appearance))return false;
+  changed(runtimeConfig);
   return true;
  }
  private boolean persistAppearance(Appearance appearance){
@@ -459,13 +469,17 @@ final class DiscSettings implements AutoCloseable {
   try{return DiscSpeed.valueOf(config.get(key,DiscSpeed.STANDARD.name()));}
   catch(RuntimeException invalid){return DiscSpeed.STANDARD;}
  }
+ private void publish(Values value){
+  displayed=value;
+  update.accept(value);
+ }
  private void changed(ConfigHelper config){
   if(!active)return;
   long ticket=revision.incrementAndGet();
   Values value;
   try{value=read(config);}catch(RuntimeException invalid){value=DEFAULT;}
   final Values next=value;
-  SwingUtilities.invokeLater(()->{if(active&&ticket==revision.get())update.accept(next);});
+  SwingUtilities.invokeLater(()->{if(active&&ticket==revision.get())publish(next);});
  }
  @Override public synchronized void close(){
   if(!active)return;active=false;revision.incrementAndGet();

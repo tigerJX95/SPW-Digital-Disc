@@ -119,32 +119,53 @@ final class FramingAlbumLibrary {
    if(dir.getParent()!=null&&DISC_FOLDER.matcher(dir.getFileName().toString()).matches())
     parents.computeIfAbsent(dir.getParent(),ignored->new LinkedHashSet<>()).addAll(entry.getValue());
   }
-  parents.forEach(directories::putIfAbsent);
   for(var entry:directories.entrySet()){
    var stems=entry.getValue();
-   if(album.key().album()!=null)stems.add(album.key().album().toLowerCase(Locale.ROOT));
-   stems.addAll(COVER_STEMS);
-   var coverNames=new LinkedHashSet<String>();
-   for(var stem:stems)for(var extension:COVER_EXTENSIONS)coverNames.add(stem+extension);
-   coverNames.removeAll(LocalDiscService.DEFAULT_NAMES);
-   var candidates=new HashMap<String,Path>();
-   try(var files=Files.newDirectoryStream(entry.getKey(),file->coverNames.contains(file.getFileName().toString().toLowerCase(Locale.ROOT)))){
-    for(var file:files){
-     if(!Files.isRegularFile(file,NOFOLLOW_LINKS))continue;
-     String name=file.getFileName().toString(),key=name.toLowerCase(Locale.ROOT);
-     if(name.equals(key))candidates.put(key,file);
-     else candidates.putIfAbsent(key,file);
-    }
-   }catch(IOException|RuntimeException unavailable){continue;}
-   for(var name:coverNames){
-    var file=candidates.get(name);
-    if(file==null)continue;
-    try(var stream=Files.newInputStream(file,NOFOLLOW_LINKS)){
-     var image=decode(DiscArtwork.readImageBytes(stream,Files.size(file)),size);
-     if(image!=null)return image;
-    }catch(IOException|RuntimeException unavailable){/* Try the next matching cover. */}
-   }
+   addCoverStems(stems,album.key().album());
+   var image=findDirectoryCover(entry.getKey(),stems,size);
+   if(image!=null)return image;
   }
+  for(var entry:parents.entrySet()){
+   var stems=entry.getValue();
+   addCoverStems(stems,album.key().album());
+   // A disc folder can share its parent with another sampled track. Only try new names there.
+   stems.removeAll(directories.getOrDefault(entry.getKey(),Set.of()));
+   if(stems.isEmpty())continue;
+   var image=findDirectoryCover(entry.getKey(),stems,size);
+   if(image!=null)return image;
+  }
+  return null;
+ }
+
+ private static void addCoverStems(Set<String> stems,String album){
+  if(album!=null)stems.add(album.toLowerCase(Locale.ROOT));
+  stems.addAll(COVER_STEMS);
+ }
+
+ private static BufferedImage findDirectoryCover(Path path,Set<String> stems,int size){
+  var coverNames=new LinkedHashSet<String>();
+  for(var stem:stems)for(var extension:COVER_EXTENSIONS)coverNames.add(stem+extension);
+  coverNames.removeAll(LocalDiscService.DEFAULT_NAMES);
+  try(var directory=LocalDiscService.AlbumDirectory.open(path)){
+   var candidates=new HashMap<String,List<Path>>();
+   for(var file:directory.stream()){
+    var name=file.getFileName();
+    var key=name.toString().toLowerCase(Locale.ROOT);
+    if(coverNames.contains(key))candidates.computeIfAbsent(key,ignored->new ArrayList<>()).add(name);
+   }
+   for(var name:coverNames){
+    var variants=candidates.get(name);
+    if(variants==null)continue;
+    // On a case-sensitive filesystem each spelling may contain different artwork.
+    variants.sort(Comparator.comparing((Path file)->!name.equals(file.toString())).thenComparing(Path::toString));
+    for(var file:variants){
+     try{
+      var image=decode(directory.readImage(file),size);
+      if(image!=null)return image;
+     }catch(IOException|RuntimeException unavailable){/* Try the next matching cover. */}
+    }
+   }
+  }catch(IOException|RuntimeException unavailable){/* Try the remaining track or disc folders. */}
   return null;
  }
 

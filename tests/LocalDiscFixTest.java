@@ -19,8 +19,9 @@ public class LocalDiscFixTest {
  }
  public static void main(String[] args)throws Exception{
   check(LocalDiscService.DEFAULT_NAMES.equals(List.of("cd.png","cd.jpg","disc.png","disc.jpg")),"exact order");
-  Path folder=Files.createTempDirectory("CD 100% 中文 # ?"),song=Files.write(folder.resolve("track 01.flac"),new byte[]{1});
-  String raw="file://"+song;var current=new AtomicReference<>(raw);var log=new ArrayList<String>();
+  String prefix=File.separatorChar=='\\'?"CD 100% 中文 # ":"CD 100% 中文 # ?";
+  Path folder=Files.createTempDirectory(prefix),song=Files.write(folder.resolve("track 01.flac"),new byte[]{1});
+  String raw="file://"+song.toUri().getPath();var current=new AtomicReference<>(raw);var log=new ArrayList<String>();
   var service=new LocalDiscService<LocalDiscServiceTest.Asset>(current::get,(b,w,h)->new LocalDiscServiceTest.Asset(b),()->{},log::add);
   String[] names={"cd.png","cd.jpg","disc.png","disc.jpg"};int[] colors={0xffff0000,0xffffff00,0xff0000ff,0xff00ff00};
   for(int i=0;i<4;i++)Files.write(folder.resolve(names[i]),image(names[i].endsWith("jpg")?"jpg":"png",colors[i]));
@@ -84,7 +85,7 @@ public class LocalDiscFixTest {
   Files.delete(preferred);Files.delete(alias);
   service.close();
   verifyDirectoryReplacement();
-  System.out.println("PASS PNG/JPEG four-file priority, corrupt fallback, real JPEG decode, raw host URL with spaces/percent/Unicode/#/?, encoded URL, normal path, diagnostic details");
+  System.out.println("PASS PNG/JPEG four-file priority, corrupt fallback, real JPEG decode, raw host URL with special characters, encoded URL, normal path, diagnostic details");
   System.out.println("Windows SPW native rendering still requires real-machine validation.");
  }
  static void verifyDirectoryReplacement()throws Exception{
