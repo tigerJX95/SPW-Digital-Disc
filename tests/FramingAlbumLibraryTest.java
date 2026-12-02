@@ -38,6 +38,8 @@ public class FramingAlbumLibraryTest {
   check(first.trackPaths().equals(List.of("/music/1","/music/2")),"album keeps representative paths for directory covers");
   checkCoverSources(first.key(),bytes);
   checkMultidiscCover();
+  checkMixedTrackFolders();
+  checkFilenameCaseVariants(first.key());
   System.out.println("PASS album grouping, search, bounded preview decoding, failed track lookup fallback and same-directory covers");
  }
 
@@ -100,6 +102,35 @@ public class FramingAlbumLibraryTest {
   }
  }
 
+ private static void checkFilenameCaseVariants(DiscSettings.AlbumKey album)throws Exception{
+  var directory=Files.createTempDirectory("spw-cover-case");
+  try{
+   var track=Files.createFile(directory.resolve("01.flac"));
+   var lowercase=Files.createFile(directory.resolve("folder.png"));
+   var mixed=directory.resolve("Folder.PNG");
+   if(Files.exists(mixed))return; // This filesystem aliases both names.
+   var image=new BufferedImage(12,12,BufferedImage.TYPE_INT_RGB);
+   image.setRGB(0,0,Color.BLUE.getRGB());
+   ImageIO.write(image,"png",mixed.toFile());
+   var entry=new FramingAlbumLibrary.Entry(album,List.of(),List.of(track.toString()));
+   for(int size:List.of(42,480)){
+    var preview=FramingAlbumLibrary.cover(entry,size,id->null).toCompletableFuture().join();
+    check(preview!=null&&preview.getRGB(0,0)==Color.BLUE.getRGB(),
+        "unreadable lowercase cover must not hide a valid case variant");
+   }
+   image.setRGB(0,0,Color.RED.getRGB());
+   ImageIO.write(image,"png",lowercase.toFile());
+   var preferred=FramingAlbumLibrary.cover(entry,480,id->null).toCompletableFuture().join();
+   check(preferred!=null&&preferred.getRGB(0,0)==Color.RED.getRGB(),
+       "valid lowercase cover retains priority over its case variants");
+  }finally{
+   try(var files=Files.newDirectoryStream(directory)){
+    for(var file:files)Files.delete(file);
+   }
+   Files.delete(directory);
+  }
+ }
+
  private static void checkMultidiscCover()throws Exception{
   var root=Files.createTempDirectory("spw-multidisc");
   try{
@@ -122,6 +153,38 @@ public class FramingAlbumLibraryTest {
      ImageIO.write(cover,"png",dir.resolve("cover.png").toFile());
      check(FramingAlbumLibrary.cover(entry,480,id->null).toCompletableFuture().join().getRGB(0,0)==Color.BLUE.getRGB(),
          "disc-specific cover takes precedence over shared folder.jpg");
+    }
+   }
+  }finally{
+   try(var tree=Files.walk(root)){
+    for(var path:tree.sorted(java.util.Comparator.reverseOrder()).toList())Files.delete(path);
+   }
+  }
+ }
+
+ private static void checkMixedTrackFolders()throws Exception{
+  var root=Files.createTempDirectory("spw-mixed-album");
+  try{
+   var intro=Files.createFile(root.resolve("Intro.flac"));
+   var disc=Files.createDirectory(root.resolve("CD1"));
+   var single=Files.createFile(disc.resolve("Single.flac"));
+   var album=new DiscSettings.AlbumKey("Mixed album","Artist",2024,null);
+   var cover=new BufferedImage(90,60,BufferedImage.TYPE_INT_RGB);
+   try{ImageIO.write(cover,"png",root.resolve("Single.png").toFile());}finally{cover.flush();}
+   for(boolean besideTrack:List.of(false,true)){
+    if(besideTrack){
+     var local=new BufferedImage(12,12,BufferedImage.TYPE_INT_RGB);
+     try{ImageIO.write(local,"png",disc.resolve("folder.png").toFile());}finally{local.flush();}
+    }
+    for(var paths:List.of(List.of(intro.toString(),single.toString()),List.of(single.toString(),intro.toString()))){
+     var entry=new FramingAlbumLibrary.Entry(album,List.of(),paths);
+     for(int size:List.of(42,480)){
+      var preview=FramingAlbumLibrary.cover(entry,size,id->null).toCompletableFuture().join();
+      try{
+       check(preview!=null,"missing shared Single.png when root and CD1 both contain tracks at preview size "+size);
+       check(preview.getWidth()==(besideTrack?12:Math.min(size,90)),"prefer the sampled track folders before shared artwork");
+      }finally{if(preview!=null)preview.flush();}
+     }
     }
    }
   }finally{

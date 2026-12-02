@@ -225,6 +225,7 @@ public class CoverFramingDialogTest {
   checkLocatePlayback();
   checkAsyncAlbumSelection();
   checkAlbumSearch();
+  checkCloseDuringLibraryRead();
   System.out.println("PASS disc framing, flicker-free album selection, draft retention, album search, text input and white-border cropping");
  }
 
@@ -465,6 +466,33 @@ public class CoverFramingDialogTest {
   return image.getRGB(point.x,point.y);
  }
 
+ private static void checkCloseDuringLibraryRead()throws Exception{
+  var album=new FramingAlbumLibrary.Entry(new AlbumKey("Still loading",null,0,null),List.of());
+  var catalog=new CompletableFuture<List<FramingAlbumLibrary.Entry>>();
+  var closedPicker=new AtomicReference<FramingAlbumPicker>();
+  var openPicker=new AtomicReference<FramingAlbumPicker>();
+  SwingUtilities.invokeAndWait(()->{
+   var first=new FramingAlbumPicker(null,unused->{});
+   first.open(()->catalog);
+   first.close();
+   closedPicker.set(first);
+   if(catalog.isDone())throw new AssertionError("closing the picker cancelled the shared catalog read");
+   var second=new FramingAlbumPicker(null,unused->{});
+   second.open(()->catalog);
+   openPicker.set(second);
+  });
+  catalog.complete(List.of(album));
+  SwingUtilities.invokeAndWait(()->{
+   try{
+    if(albumList(closedPicker.get()).getModel().getSize()!=0)
+     throw new AssertionError("late catalog populated a closed picker");
+    var results=albumList(openPicker.get()).getModel();
+    if(results.getSize()!=1||!album.equals(results.getElementAt(0)))
+     throw new AssertionError("the reopened picker missed the shared catalog result");
+   }finally{openPicker.get().close();}
+  });
+ }
+
  private static void checkAlbumSearch()throws Exception{
   var mandopop=new FramingAlbumLibrary.Entry(new AlbumKey("18...","邓紫棋",2009,null),List.of());
   var zard=List.of("Don't you see!","Good-bye My Loneliness","心を開いて","負けないで","マイフレンド").stream()
@@ -486,6 +514,18 @@ public class CoverFramingDialogTest {
    var search=find(picker,JTextField.class,item->true);
    var scroll=find(picker,JScrollPane.class,item->true);
    var list=(JList<?>)scroll.getViewport().getView();
+   var hint=find(picker,JLabel.class,item->"点击专辑编辑取景".equals(item.getText()));
+   if(hint==null||!hint.getFont().equals(search.getFont())||
+      !"搜索专辑或艺人".equals(search.getAccessibleContext().getAccessibleName())||
+      find(picker,JLabel.class,item->"选择专辑".equals(item.getText()))!=null)
+    throw new AssertionError("picker hint, search field and accessible name");
+   for(int width:new int[]{230,340,410}){
+    picker.setSize(width,550);
+    layout(picker);
+    var bounds=SwingUtilities.convertRectangle(search.getParent(),search.getBounds(),picker);
+    if(bounds.x!=scroll.getX()||bounds.width!=scroll.getWidth())
+     throw new AssertionError("search and scroll pane must share both edges");
+   }
    class SearchInput extends InputContext {
     int textEvents,finished;
     @Override public void dispatchEvent(AWTEvent event){if(event instanceof InputMethodEvent)textEvents++;}

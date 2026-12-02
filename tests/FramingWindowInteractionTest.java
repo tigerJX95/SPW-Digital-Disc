@@ -112,17 +112,23 @@ public class FramingWindowInteractionTest {
     });
    });
    for(int i=0;i<4;i++){
+    boolean useEscape=(i%2==1);
     SwingUtilities.invokeAndWait(()->{
      var editor=visibleDialog(title);
      button(editor,"选择专辑").doClick(0);
      var list=visibleDialog("选择专辑");
      if(list==null||list.getOwner()!=editor||!initial.equals(editor.getBounds()))
       throw new AssertionError("opening the picker moved the editor or failed to show the list");
-     button(list,"收起列表").doClick(0);
+     var toggle=button(editor,"收起列表");
+     if(toggle==null||button(list,"收起列表")!=null)throw new AssertionError("expected one toggle in the editor");
+     if(useEscape){
+      var panel=(JComponent)list.getContentPane();
+      panel.getActionForKeyStroke(KeyStroke.getKeyStroke("ESCAPE")).actionPerformed(null);
+     }else toggle.doClick(0);
     });
     robot.waitForIdle();
     SwingUtilities.invokeAndWait(()->{
-     if(visibleDialog("选择专辑")!=null||!initial.equals(visibleDialog(title).getBounds())||changes.get()!=0)
+     if(visibleDialog("选择专辑")!=null||button(visibleDialog(title),"选择专辑")==null||!initial.equals(visibleDialog(title).getBounds())||changes.get()!=0)
       throw new AssertionError("toggling the list moved or resized the editor");
     });
    }

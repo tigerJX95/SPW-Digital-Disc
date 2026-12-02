@@ -195,13 +195,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
     }
     if(cached!=null){diagnostic("LOCAL_CD_CACHE_HIT "+name);return true;}
     if(stamp.size()>MAX_BYTES||stamp.size()<24)throw new IOException("image size limit");
-    byte[] bytes;
-    // Refuse a link even if the directory entry changed after the metadata check.
-    try(InputStream in=album.read(file)){
-     if(!stamp.equals(album.stamp(file)))throw new IOException("image changed before reading");
-     bytes=DiscArtwork.readImageBytes(in,stamp.size(),()->closed||generation!=ticket);
-    }
-    if(!stamp.equals(album.stamp(file)))throw new IOException("image changed while decoding");
+    byte[] bytes=album.readImage(stamp,()->closed||generation!=ticket);
     int[] dimensions=dimensions(bytes);
     synchronized(lock){
      if(closed||ticket!=generation||!Objects.equals(current,requestedSong)||!matchesPlayback(current))return true;
@@ -256,7 +250,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
    return new DirectoryIdentity(real,attrs.fileKey(),attrs.creationTime());
   }
  }
- private record AlbumDirectory(Path path,DirectoryIdentity identity,DirectoryStream<Path> stream,
+ static record AlbumDirectory(Path path,DirectoryIdentity identity,DirectoryStream<Path> stream,
                               SecureDirectoryStream<Path> secure) implements AutoCloseable {
   static AlbumDirectory open(Path path)throws IOException{
    var identity=DirectoryIdentity.read(path);
@@ -291,6 +285,20 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
    verify();
    if(!attrs.isRegularFile())return null;
    return new Stamp(file,identity,attrs.size(),attrs.lastModifiedTime(),attrs.creationTime(),attrs.fileKey());
+  }
+  byte[] readImage(Path file)throws IOException{
+   var observed=stamp(file);
+   return observed==null?null:readImage(observed,()->false);
+  }
+  private byte[] readImage(Stamp observed,BooleanSupplier cancelled)throws IOException{
+   var file=observed.path();
+   byte[] bytes;
+   try(var input=read(file)){
+    if(!observed.equals(stamp(file)))throw new IOException("image changed before reading");
+    bytes=DiscArtwork.readImageBytes(input,observed.size(),cancelled);
+   }
+   if(!observed.equals(stamp(file)))throw new IOException("image changed while decoding");
+   return bytes;
   }
   InputStream read(Path file)throws IOException{
    verify();
@@ -389,7 +397,11 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
  private void clearCacheLocked(){
   for(Cached<T> entry:cache.values())closeAsset(entry.value());cache.clear();cacheBytes=0;
  }
- private void closeAsset(T value){if(value!=null)try{value.close();}catch(Exception ignored){}}
+ private void closeAsset(T value){
+  if(value==null)return;
+  try{value.close();}
+  catch(Exception|LinkageError error){diagnostic("LOCAL_CD_CLOSE_ERROR "+error.getClass().getSimpleName());}
+ }
  private void diagnostic(String value){if(!value.equals(lastDiagnostic)){lastDiagnostic=value;log.accept(value);}}
  @Override public void close(){
   closed=true;if(worker!=null){worker.shutdownNow();worker=null;}

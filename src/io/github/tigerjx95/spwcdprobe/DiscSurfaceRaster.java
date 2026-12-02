@@ -86,14 +86,16 @@ final class DiscSurfaceRaster<C extends Enum<C>> implements AutoCloseable {
   long started=System.nanoTime();
   try{
    Raster raster=Objects.requireNonNull(factory.prepare(request.color()));
+   Raster previous;
    synchronized(this){
-    if(closed||requested!=request){raster.close();return;}
-    if(ready!=null)ready.close();
+    if(closed||requested!=request){releaseRetired(raster);return;}
+    previous=ready;
     ready=raster;
     readyColor=request.color();
     retryAt.remove(readyColor);
     requested=null;pending=null;
    }
+   releaseRetired(previous);
    report.accept(logName+"_READY color="+request.color()+" elapsedUs="+(System.nanoTime()-started)/1_000);
   }catch(Exception|LinkageError unavailable){
    synchronized(this){
@@ -117,10 +119,20 @@ final class DiscSurfaceRaster<C extends Enum<C>> implements AutoCloseable {
   if(!ready(color,diameter))return false;
   try{ready.draw(scope,x,y,diameter,angle);return true;}
   catch(Exception|LinkageError unavailable){
-   ready.close();ready=null;readyColor=null;
+   Raster failed=ready;
+   ready=null;readyColor=null;
+   releaseRetired(failed);
    retryAt.put(color,clock.getAsLong()+RETRY_NS);
    report.accept(logName+"_FALLBACK "+unavailable.getClass().getSimpleName());
    return false;
+  }
+ }
+
+ private void releaseRetired(Raster raster){
+  if(raster==null)return;
+  try{raster.close();}
+  catch(RuntimeException|LinkageError unavailable){
+   report.accept(logName+"_CLOSE_ERROR "+unavailable.getClass().getSimpleName());
   }
  }
 

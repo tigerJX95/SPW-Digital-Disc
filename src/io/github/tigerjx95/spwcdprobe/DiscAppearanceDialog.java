@@ -5,6 +5,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -15,18 +16,18 @@ import static io.github.tigerjx95.spwcdprobe.DiscOrderDialog.*;
 public final class DiscAppearanceDialog implements AutoCloseable {
  private static volatile DiscAppearanceDialog active;
  private final DiscSettings settings;
- private final Supplier<DiscSettings.AlbumKey> playingAlbum;
- private final Supplier<DiscSettings.ArtworkSource> artworkSource;
+ record PlayingArtwork(DiscSettings.AlbumKey album,DiscSettings.ArtworkSource source){}
+ private final Supplier<PlayingArtwork> playingArtwork;
+ private final CoverFramingDialog.WindowRead albumRead=new CoverFramingDialog.WindowRead();
  private final Consumer<DiscSettings.Appearance> prepareDefault;
  private JDialog window;
  private boolean saving;
  private DiscSettings.AlbumKey windowAlbum;
 
- DiscAppearanceDialog(DiscSettings settings,Supplier<DiscSettings.AlbumKey> playingAlbum,Supplier<DiscSettings.ArtworkSource> artworkSource,
+ DiscAppearanceDialog(DiscSettings settings,Supplier<PlayingArtwork> playingArtwork,
      Consumer<DiscSettings.Appearance> prepareDefault){
   this.settings=settings;
-  this.playingAlbum=playingAlbum;
-  this.artworkSource=artworkSource;
+  this.playingArtwork=playingArtwork;
   this.prepareDefault=prepareDefault;
   active=this;
  }
@@ -42,22 +43,29 @@ public final class DiscAppearanceDialog implements AutoCloseable {
 
  private void show(boolean albumScope){
   if(saving&&window!=null){window.toFront();return;}
-  DiscSettings.AlbumKey album=null;
   if(albumScope){
-   try{album=playingAlbum.get();}
-   catch(RuntimeException|LinkageError unavailable){ /* Playback is not available. */ }
-   if(album==null||album.album()==null){
-    var owner=KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
-    JOptionPane.showMessageDialog(owner,"请先播放带有专辑信息的曲目。","当前专辑盘面样式",JOptionPane.INFORMATION_MESSAGE);
-    return;
-   }
+   if(albumRead.pending())return;
+   var owner=CoverFramingDialog.playerWindow();
+   var previous=window!=null&&window.isShowing()?window:null;
+   albumRead.listen(CompletableFuture.supplyAsync(playingArtwork),(playing,error)->{
+    if(active!=this||saving||owner!=null&&!owner.isDisplayable()||previous!=null&&!previous.isShowing())return;
+    if(playing==null||playing.album()==null||playing.album().album()==null){
+     JOptionPane.showMessageDialog(owner,"请先播放带有专辑信息的曲目。","当前专辑盘面样式",JOptionPane.INFORMATION_MESSAGE);
+    }else showWindow(owner,playing);
+   });
+  }else{
+   albumRead.clear();
+   showWindow(CoverFramingDialog.playerWindow(),null);
   }
-  if(window!=null){
+ }
+
+ private void showWindow(Window owner,PlayingArtwork playing){
+  var album=playing==null?null:playing.album();
+  if(window!=null&&window.isDisplayable()){
    if(Objects.equals(windowAlbum,album)){window.toFront();return;}
    window.dispose();
   }
-  var owner=KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
-  String title=albumScope?"当前专辑盘面样式":"默认盘面样式";
+  String title=playing!=null?"当前专辑盘面样式":"默认盘面样式";
   var dialog=new JDialog(owner,title,Dialog.ModalityType.MODELESS);
   window=dialog;
   windowAlbum=album;
@@ -67,8 +75,8 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   dialog.addWindowListener(new WindowAdapter(){
    @Override public void windowClosed(WindowEvent event){if(window==dialog)window=null;}
   });
-  dialog.setContentPane(albumScope?albumContent(dialog,album):
-      content(settings.appearance(),value->saveInBackground(dialog,()->saveDefault(value),"无法保存盘面样式。"),
+  dialog.setContentPane(playing!=null?albumContent(dialog,album,playing.source()):
+      content(settings.displayedAppearance(),value->saveInBackground(dialog,()->saveDefault(value),"无法保存盘面样式。"),
           ()->{if(!saving)dialog.dispose();},"默认盘面样式",null,null,null));
   dialog.pack();
   dialog.setLocationRelativeTo(owner);
@@ -80,15 +88,15 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   return settings.saveAppearance(appearance);
  }
 
- private JComponent albumContent(JDialog dialog,DiscSettings.AlbumKey album){
+ private JComponent albumContent(JDialog dialog,DiscSettings.AlbumKey album,DiscSettings.ArtworkSource source){
   var saved=settings.albumAppearance(album);
   var reset=new ActionButton("恢复默认",false);
   reset.setEnabled(saved!=null);
   reset.addActionListener(event->saveInBackground(dialog,()->settings.saveAlbumAppearance(album,null),"无法清除专辑设置。"));
   String description=album.album()+(album.artist()==null?"":" · "+album.artist());
-  return content(saved==null?settings.appearance():saved,
+  return content(saved==null?settings.displayedAppearance():saved,
       value->saveInBackground(dialog,()->settings.saveAlbumAppearance(album,value),"无法保存盘面样式。"),
-      ()->{if(!saving)dialog.dispose();},"当前专辑盘面样式",description,artworkSource.get(),reset);
+      ()->{if(!saving)dialog.dispose();},"当前专辑盘面样式",description,source,reset);
  }
 
  private void saveInBackground(JDialog dialog,Supplier<Boolean> save,String failureMessage){
@@ -344,6 +352,6 @@ public final class DiscAppearanceDialog implements AutoCloseable {
 
  @Override public void close(){
   if(active==this)active=null;
-  SwingUtilities.invokeLater(()->{if(window!=null)window.dispose();});
+  SwingUtilities.invokeLater(()->{albumRead.clear();if(window!=null)window.dispose();});
  }
 }

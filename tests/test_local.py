@@ -23,12 +23,12 @@ subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', clas
                 '-d', str(output), *map(str, sorted(root.glob('tests/*.java')))], check=True)
 classpath = os.pathsep.join(map(str, [output, classes, host]))
 tests = [
-    'FirstRevealPreparationTest', 'EntryTimingTest', 'CoverHandoffTest', 'CoverHoverTest', 'ReelEntryRasterTest', 'CoverAvailabilityTest', 'BlankDiscTest', 'CoverSelectionTest', 'CoverRecoveryTest', 'DiscTransitionTest', 'TrackEntryGateTest', 'GeneratedDiscFinishTest',
+    'FirstRevealPreparationTest', 'EntryTimingTest', 'CoverHandoffTest', 'CoverHoverTest', 'ReelEntryRasterTest', 'DiscSurfaceFailureTest', 'CoverAvailabilityTest', 'BlankDiscTest', 'CoverSelectionTest', 'CoverRecoveryTest', 'DiscTransitionTest', 'TrackEntryGateTest', 'GeneratedDiscFinishTest',
     'LocalDiscServiceTest', 'LocalDiscFixTest', 'DiscArtworkTest', 'HighResolutionArtworkTest', 'ReturnHandoffTest', 'CrossAlbumCacheTest', 'DiscGenerationTest', 'LocalDiscReuseTest', 'LocalDiscRetryTest',
     'ProductionResumeTest', 'ProductionLayoutRecoveryTest', 'ObservableHandoffTest', 'ProductionRotationHandoffTest',
     'HostEntryTest', 'HostImageDrawTest', 'RootRasterTest', 'VinylRendererTest', 'VinylLabelFramingTest', 'CoverDiscTest',
     'LocalDiscRasterTest', 'DiscMotionRasterTest', 'ReflectionTest', 'RevealOrderTest',
-    'RevealCycleTest', 'DiscExposureTest', 'DiscSettingsTest', 'CoverFramingDialogTest', 'PlayingCoverPreviewTest', 'FramingAlbumLibraryTest', 'PreferenceSchemaTest', 'FrontSettingsTest', 'FrontRendererTest', 'FrontDiscMotionTest', 'DiscRotationTest', 'RotationSettingsTest', 'RotationRendererTest', 'DiscMotionContinuityTest', 'TimedDiscMotionRasterTest', 'RotationHandoffTest', 'HostCompatibilityTest', 'HostDiagnosticsTest', 'HostLifecycleTest', 'PluginSourceMetadataTest', 'HostBindingsTest', 'DynamicHostBindingsTest',
+    'RevealCycleTest', 'DiscExposureTest', 'DiscSettingsTest', 'CoverFramingDialogTest', 'PlayingCoverPreviewTest', 'CoverPreviewShutdownTest', 'FramingAlbumLibraryTest', 'PreferenceSchemaTest', 'FrontSettingsTest', 'FrontRendererTest', 'FrontDiscMotionTest', 'DiscRotationTest', 'RotationSettingsTest', 'RotationRendererTest', 'DiscMotionContinuityTest', 'TimedDiscMotionRasterTest', 'RotationHandoffTest', 'HostCompatibilityTest', 'HostDiagnosticsTest', 'HostLifecycleTest', 'PluginSourceMetadataTest', 'HostBindingsTest', 'DynamicHostBindingsTest',
 ]
 if first_reveal_only:
     tests = ['FirstRevealPreparationTest', 'ReflectionTest', 'EntryTimingTest', 'CoverHandoffTest', 'ReelEntryRasterTest', 'VinylRendererTest']

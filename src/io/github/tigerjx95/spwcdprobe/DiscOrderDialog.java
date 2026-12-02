@@ -19,6 +19,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -35,6 +36,7 @@ public final class DiscOrderDialog implements AutoCloseable {
  private final DiscSettings settings;
  private final Supplier<DiscSettings.ArtworkSource> artworkSource;
  private JDialog window;
+ private CompletableFuture<DiscSettings.ArtworkSource> lookup;
 
  DiscOrderDialog(DiscSettings settings,Supplier<DiscSettings.ArtworkSource> artworkSource){
   this.settings=settings;
@@ -51,7 +53,7 @@ public final class DiscOrderDialog implements AutoCloseable {
  }
 
  private void show(){
-  if(window!=null){window.toFront();return;}
+  if(window!=null&&window.isDisplayable()){window.toFront();return;}
   var owner=KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
   var dialog=new JDialog(owner,"自定义盘面查找顺序",Dialog.ModalityType.MODELESS);
   window=dialog;
@@ -62,7 +64,7 @@ public final class DiscOrderDialog implements AutoCloseable {
    @Override public void windowClosed(WindowEvent event){if(window==dialog)window=null;}
   });
 
-  dialog.setContentPane(content(settings.order(),settings::saveOrder,dialog::dispose,artworkSource));
+  dialog.setContentPane(content(settings.order(),settings::saveOrder,dialog::dispose,this::readStatus));
   dialog.pack();
   dialog.getRootPane().setWindowDecorationStyle(JRootPane.NONE);
   dialog.setLocationRelativeTo(owner);
@@ -76,7 +78,13 @@ public final class DiscOrderDialog implements AutoCloseable {
   dialog.setVisible(true);
  }
 
- static JComponent content(List<String> order,Predicate<List<String>> saveOrder,Runnable close,Supplier<DiscSettings.ArtworkSource> artworkSource){
+ private CompletableFuture<DiscSettings.ArtworkSource> readStatus(){
+  if(lookup==null||lookup.isDone())lookup=CompletableFuture.supplyAsync(artworkSource);
+  return lookup;
+ }
+
+ private static JComponent content(List<String> order,Predicate<List<String>> saveOrder,Runnable close,
+     Supplier<CompletableFuture<DiscSettings.ArtworkSource>> readStatus){
   var model=new DefaultListModel<String>();
   model.addAll(order);
   var list=new JList<>(model);
@@ -163,7 +171,7 @@ public final class DiscOrderDialog implements AutoCloseable {
   content.setBorder(BorderFactory.createEmptyBorder(16,24,14,24));
   content.add(heading,BorderLayout.NORTH);
   content.add(list,BorderLayout.CENTER);
-  var status=label("",15,Font.BOLD,TEXT);
+  var status=label(" ",15,Font.BOLD,TEXT);
   status.putClientProperty("html.disable",Boolean.TRUE);
   var orderEffect=label(" ",14,Font.PLAIN,new Color(0xffcf87));
   var details=new JPanel(new GridLayout(0,1,0,4));
@@ -175,17 +183,25 @@ public final class DiscOrderDialog implements AutoCloseable {
   footer.add(details,BorderLayout.NORTH);
   footer.add(actions,BorderLayout.SOUTH);
   content.add(footer,BorderLayout.SOUTH);
+  var statusRead=new CoverFramingDialog.WindowRead();
   Runnable refreshStatus=()->{
-   var source=artworkSource.get();
-   status.setText("当前曲目盘面："+source.description());
-   orderEffect.setText(source.kind()==DiscSettings.ArtworkKind.GENERATED
-       ?"当前曲目没有可用的自定义盘面，调整顺序对当前曲目无效。":" ");
+   if(statusRead.pending())return;
+   statusRead.listen(readStatus.get(),(source,error)->{
+    status.setText("当前曲目盘面："+(source==null?"盘面来源暂不可用":source.description()));
+    orderEffect.setText(source!=null&&source.kind()==DiscSettings.ArtworkKind.GENERATED
+        ?"当前曲目没有可用的自定义盘面，调整顺序对当前曲目无效。":" ");
+   });
   };
-  refreshStatus.run();
   var refresh=new Timer(500,event->refreshStatus.run());
   content.addHierarchyListener(event->{
    if((event.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)==0)return;
-   if(content.isShowing()){refreshStatus.run();refresh.start();}else refresh.stop();
+   if(content.isShowing()){
+    refreshStatus.run();
+    refresh.start();
+   }else{
+    refresh.stop();
+    statusRead.clear();
+   }
   });
   content.registerKeyboardAction(event->close.run(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
   content.addHierarchyListener(event->{

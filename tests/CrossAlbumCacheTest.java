@@ -22,9 +22,29 @@ public class CrossAlbumCacheTest {
  static String album(Path root,String name,byte[] image)throws Exception{
   Path dir=Files.createDirectory(root.resolve(name));Files.write(dir.resolve("cd.png"),image);return Files.write(dir.resolve("track.flac"),new byte[]{1}).toString();
  }
+ private static void closeDespiteNativeError(List<String> tracks)throws Exception{
+  var song=new AtomicReference<String>();
+  var assets=new ArrayList<Asset>();
+  var log=new ArrayList<String>();
+  var service=new LocalDiscService<Asset>(song::get,(data,w,h)->{
+   Asset asset=assets.isEmpty()?new Asset(w){
+    @Override public void close(){super.close();throw new UnsatisfiedLinkError("test release failure");}
+   }:new Asset(w);
+   assets.add(asset);
+   return asset;
+  },()->{},log::add);
+  for(String track:tracks)select(service,song,track);
+  check(assets.size()==tracks.size(),"all test albums were cached");
+  service.close();
+  service.close();
+  check(assets.stream().allMatch(a->a.closed==1),"each cached image must receive one release attempt");
+  check(size(service)==0&&bytes(service)==0,"cache must clear after a native release error");
+  check(log.stream().anyMatch(line->line.equals("LOCAL_CD_CLOSE_ERROR UnsatisfiedLinkError")),"native close failure is recorded");
+ }
  public static void main(String[] args)throws Exception{
   Path root=Files.createTempDirectory("cross-album-cache");byte[] png=LocalDiscServiceTest.png(0xffb42658);
   var songs=new ArrayList<String>();for(int i=0;i<6;i++)songs.add(album(root,"album"+i,png));
+  closeDespiteNativeError(songs.subList(0,3));
   var song=new AtomicReference<String>();var made=new ArrayList<Asset>();var decodes=new AtomicInteger();var revisions=new AtomicInteger();var duringDecode=new AtomicReference<Runnable>();var log=new ArrayList<String>();
   var service=new LocalDiscService<Asset>(song::get,(b,w,h)->{decodes.incrementAndGet();var probe=duringDecode.getAndSet(null);if(probe!=null)probe.run();var a=new Asset(w);made.add(a);return a;},revisions::incrementAndGet,log::add);
   var first=new ArrayList<Asset>();

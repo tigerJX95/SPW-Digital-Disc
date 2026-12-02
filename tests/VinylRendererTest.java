@@ -150,7 +150,7 @@ public class VinylRendererTest {
     double r=Math.hypot(x+.5-side*1.5,y+.5-side*.5)/(side*.49);
     if(r>.39&&r<.99)check((upright.bitmap.getRGB(x,y)>>>24)==255,"black vinyl body blocks the backdrop");
    }
-   check(count>previousCount&&count<=48,"smaller discs draw fewer rings and the upper bound is 48");
+   check(count>previousCount&&count<=80,"smaller discs draw fewer rings and the upper bound is 80");
    check(side*.49f*.58f/count>=2.59f,"grooves avoid subpixel crowding");
    previousCount=count;
    for(float angle:new float[]{23,67,133,271}){

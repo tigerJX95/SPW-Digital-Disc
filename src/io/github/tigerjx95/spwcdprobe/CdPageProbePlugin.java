@@ -664,7 +664,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     return FramingAlbumLibrary.cover(entry,480);
    });
    discSettings=new DiscSettings(WorkshopApi.manager().createConfigManager(),this::applyDisplaySettings,
-       this::artworkSource,()->albumKey(WorkshopApi.playback().getCurrentMediaItem()),this::prepareDefaultAppearance,this::labelSample,playingPreview);
+       ()->playingArtwork().source(),this::playingArtwork,this::prepareDefaultAppearance,this::labelSample,playingPreview);
    stage="cover-hook";
    handles.add(WorkshopApi.hookRegistrar().replaceComposable(host.cover.getDeclaringClass().getName(),host.cover.getName(),host.caller,
     List.of("kotlin.jvm.functions.Function0","boolean","boolean","boolean","androidx.compose.ui.Modifier"),50,new ComposableHook(){
@@ -1080,9 +1080,13 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
   return null;
  }
- private DiscSettings.ArtworkSource artworkSource(){
+ private DiscAppearanceDialog.PlayingArtwork playingArtwork(){
+  var item=WorkshopApi.playback().getCurrentMediaItem();
+  var album=albumKey(item);
+  return new DiscAppearanceDialog.PlayingArtwork(album,artworkSource(item==null?null:item.getPath(),album));
+ }
+ private DiscSettings.ArtworkSource artworkSource(String song,DiscSettings.AlbumKey album){
   try{
-   String song=currentSong();
    if(song==null||song.isBlank())return new DiscSettings.ArtworkSource("未播放曲目");
    var service=localDiscs;
    if(service==null)return new DiscSettings.ArtworkSource("盘面来源暂不可用");
@@ -1091,7 +1095,6 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(artwork.fileName()!=null)return new DiscSettings.ArtworkSource("使用自定义图片 "+artwork.fileName(),DiscSettings.ArtworkKind.CUSTOM);
    if(coverAvailability.missing(song))return new DiscSettings.ArtworkSource("无专辑封面 · 银白色空白 CD",DiscSettings.ArtworkKind.GENERATED);
    var display=displaySettings.getValue();
-   var album=currentAlbumKey(song);
    var appearance=display.appearanceFor(album);
    String source=album!=null&&display.albumStyles().containsKey(album)?"专辑设置":"全局默认";
    String description=source+" · "+appearance.displayName();
@@ -1159,7 +1162,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(preview!=null){
     var entry=FramingAlbumLibrary.entry(item);
     long publication=coverAvailability.availableRevision(song);
-    if(publication!=0&&publication!=previewPublication)preview.refreshIfReady(entry);
+    if(publication!=0&&publication!=previewPublication)preview.refresh(entry);
     previewPublication=publication;
     preview.request(entry);
    }

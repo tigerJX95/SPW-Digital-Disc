@@ -12,6 +12,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
 import java.util.function.BiConsumer;
@@ -79,13 +80,13 @@ public final class CoverFramingDialog implements AutoCloseable {
 
  }
 
- private static Window playerWindow(){
+ static Window playerWindow(){
   var focus=KeyboardFocusManager.getCurrentKeyboardFocusManager();
   Window window=focus.getActiveWindow();
   if(window==null)window=focus.getFocusedWindow();
   if(window!=null){
    while(window.getOwner()!=null&&window.getOwner().isShowing())window=window.getOwner();
-   return window;
+   if(window.isShowing())return window;
   }
   for(Frame frame:Frame.getFrames())if(frame.isShowing()&&(frame.getExtendedState()&Frame.ICONIFIED)==0)return frame;
   return null;
@@ -125,17 +126,42 @@ public final class CoverFramingDialog implements AutoCloseable {
   if(saving)return;
   saving=true;
   var dialog=workspace.dialog;
-  workspace.cancelCoverRequest();
   workspace.finishSearchInput();
+  workspace.enableWindows(false);
   dialog.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
   DiscAppearanceDialog.runSave(()->settings.saveCoverFraming(mode,albums,presets),saved->{
    saving=false;
    if(active!=this||workspace.closed||!dialog.isDisplayable())return;
    if(saved){workspace.requestClose();return;}
+   workspace.enableWindows(true);
    dialog.setCursor(Cursor.getDefaultCursor());
-   workspace.finishSearchInput();
+   workspace.applyDeferredCover();
    JOptionPane.showMessageDialog(dialog,"无法保存封面裁切与盘面取景。","保存失败",JOptionPane.ERROR_MESSAGE);
   });
+ }
+
+ // Owned by one panel on the EDT. Detach its callback without cancelling a shared host read.
+ static final class WindowRead {
+  private CompletableFuture<?> subscription;
+
+  <T> void listen(CompletionStage<T> source,BiConsumer<T,Throwable> ready){
+   clear();
+   var copy=source.toCompletableFuture().copy();
+   subscription=copy;
+   copy.whenCompleteAsync((value,error)->{
+    if(subscription!=copy)return;
+    subscription=null;
+    ready.accept(value,error);
+   },SwingUtilities::invokeLater);
+  }
+
+  boolean pending(){return subscription!=null;}
+
+  void clear(){
+   var previous=subscription;
+   subscription=null;
+   if(previous!=null)previous.cancel(false);
+  }
  }
 
  final class AlbumWorkspace extends JPanel {
@@ -143,9 +169,10 @@ public final class CoverFramingDialog implements AutoCloseable {
 
   private final JDialog dialog;
   private final Function<FramingAlbumLibrary.Entry,CompletionStage<BufferedImage>> loadCover;
-  private final CoverFraming original=settings.coverFraming();
+  private final CoverFraming original=settings.displayedFraming();
   private final Map<AlbumKey,AlbumFraming> drafts=new LinkedHashMap<>();
   private final LinkedHashMap<AlbumKey,VinylLabelEditor.Sample> covers=new LinkedHashMap<>(12,.75f,true);
+  private final ActionButton chooseAlbum=new ActionButton("选择专辑",false);
   private FramingAlbumPicker picker;
   private JDialog pickerWindow;
   private final Timer retry=new Timer(350,event->retryCurrent());
@@ -153,6 +180,8 @@ public final class CoverFramingDialog implements AutoCloseable {
   private FramingAlbumLibrary.Entry selectedEntry;
   private FramingContent view;
   private CoverRequest pendingCover;
+  private Runnable deferredCover;
+  private final WindowRead coverRead=new WindowRead();
   private int attempts;
   private boolean hasCover,readingCover,closed;
   private boolean opening=true;
@@ -162,6 +191,7 @@ public final class CoverFramingDialog implements AutoCloseable {
    setBackground(BACKGROUND);
    this.dialog=dialog;
    this.loadCover=loadCover;
+   chooseAlbum.addActionListener(event->togglePicker());
   }
 
   void openPlayingAlbum(){
@@ -185,8 +215,8 @@ public final class CoverFramingDialog implements AutoCloseable {
    rebuild(original.mode(),0,null,null);
    var request=new CoverRequest(entry,false);
    pendingCover=request;
-   result.thenAccept(artwork->SwingUtilities.invokeLater(()->{
-    if(closed||saving||pendingCover!=request)return;
+   coverRead.listen(result,(artwork,error)->receiveCover(()->{
+    if(pendingCover!=request)return;
     opening=false;
     if(artwork!=null)coverLoaded(request,artwork);
     else selectAlbum(entry,false);
@@ -204,7 +234,7 @@ public final class CoverFramingDialog implements AutoCloseable {
 
   private Appearance appearance(AlbumKey album){
    var saved=album==null?null:settings.albumAppearance(album);
-   return saved==null?settings.appearance():saved;
+   return saved==null?settings.displayedAppearance():saved;
   }
 
   private VinylLabelEditor.Sample sample(AlbumKey album){
@@ -231,9 +261,7 @@ public final class CoverFramingDialog implements AutoCloseable {
         remember(album,current);
         save(this,next,Map.copyOf(drafts),original.presets());
        },()->{if(!saving)requestClose();},opening);
-   var choose=new ActionButton("选择专辑",false);
-   choose.addActionListener(event->togglePicker());
-   view.albumActions.add(choose,BorderLayout.LINE_END);
+   view.albumActions.add(chooseAlbum,BorderLayout.LINE_END);
    view.locatePlaying.addActionListener(event->locatePlayingAlbum());
    view.tabs.setSelectedIndex(tab);
    if(selectedStyle!=null)view.selectStyle(selectedStyle);
@@ -261,9 +289,6 @@ public final class CoverFramingDialog implements AutoCloseable {
     pickerWindow.addWindowListener(new WindowAdapter(){
      @Override public void windowClosing(WindowEvent event){hidePicker();}
     });
-    var done=new ActionButton("收起列表",false);
-    done.addActionListener(event->hidePicker());
-    panel.add(done,BorderLayout.SOUTH);
     panel.registerKeyboardAction(event->hidePicker(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
     pickerWindow.setContentPane(panel);
     dialog.addComponentListener(new java.awt.event.ComponentAdapter(){
@@ -273,15 +298,38 @@ public final class CoverFramingDialog implements AutoCloseable {
    }
    alignPicker();
    pickerWindow.setVisible(true);
+   chooseAlbum.setText("收起列表");
    panel.open(FramingAlbumLibrary::albums);
   }
 
   private void hidePicker(){
    finishSearchInput();
-   SwingUtilities.invokeLater(()->{if(!closed)pickerWindow.setVisible(false);});
+   SwingUtilities.invokeLater(()->{
+    if(closed)return;
+    pickerWindow.setVisible(false);
+    chooseAlbum.setText("选择专辑");
+    if(chooseAlbum.isShowing())chooseAlbum.requestFocusInWindow();
+   });
   }
 
   private void finishSearchInput(){if(picker!=null)picker.finishSearchInput();}
+
+  private void enableWindows(boolean enabled){
+   dialog.setEnabled(enabled);
+   if(pickerWindow!=null)pickerWindow.setEnabled(enabled);
+  }
+
+  // Keep at most one pending cover delivery while a save is writing the confirmed draft.
+  private void receiveCover(Runnable apply){
+   if(closed)return;
+   if(saving)deferredCover=apply;else apply.run();
+  }
+
+  private void applyDeferredCover(){
+   var apply=deferredCover;
+   deferredCover=null;
+   if(apply!=null)apply.run();
+  }
 
   private void alignPicker(){
    if(pickerWindow!=null)
@@ -350,10 +398,9 @@ public final class CoverFramingDialog implements AutoCloseable {
    }
    readingCover=true;
    try{
-    loadCover.apply(request.entry()).whenComplete((image,error)->
-        SwingUtilities.invokeLater(()->coverLoaded(request,error==null?image:null)));
+    coverRead.listen(loadCover.apply(request.entry()),(image,error)->receiveCover(()->coverLoaded(request,error==null?image:null)));
    }catch(RuntimeException|LinkageError unavailable){
-    SwingUtilities.invokeLater(()->coverLoaded(request,null));
+    SwingUtilities.invokeLater(()->receiveCover(()->coverLoaded(request,null)));
    }
   }
 
@@ -377,6 +424,7 @@ public final class CoverFramingDialog implements AutoCloseable {
   }
 
   private void retryCurrent(){
+   if(saving)return;
    var request=pendingCover;
    if(request==null||closed||saving||!isDisplayable()){retry.stop();return;}
    var ready=sample(request.entry().key());
@@ -388,6 +436,8 @@ public final class CoverFramingDialog implements AutoCloseable {
   }
 
   private void cancelCoverRequest(){
+   deferredCover=null;
+   coverRead.clear();
    pendingCover=null;
    readingCover=false;
    retry.stop();
@@ -563,7 +613,7 @@ public final class CoverFramingDialog implements AutoCloseable {
   pages.add(tabs,pageBounds);
   var header=new JPanel(new BorderLayout(8,0));
   header.setOpaque(false);
-  panel.locatePlaying.setFont(UI_FONT.deriveFont(Font.BOLD,14f));
+  panel.locatePlaying.setFont(tabs.getFont());
   panel.locatePlaying.setBorder(BorderFactory.createEmptyBorder(6,12,6,12));
   panel.locatePlaying.setToolTipText("显示正在播放的专辑和封面");
   header.add(panel.playbackHint,BorderLayout.CENTER);

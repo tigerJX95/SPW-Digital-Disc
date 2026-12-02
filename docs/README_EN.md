@@ -4,16 +4,14 @@
 
 Adds a digital CD presentation to Salt Player (SPW), with a complete album cover and a CD extending from its right side.
 
-## v1.17.0 · Refine the cover CD finish, redraw classic black vinyl grooves and optimize disc rendering
+## v1.18.0 · Cover framing and settings dialogs
 
-- Refined the glass rim, silver hub rings and reflections in the clear layer of cover CDs so the artwork meets the rim more smoothly.
-- Redrew the grooves on classic black vinyl. The evenly spaced rings give way to fine, variably spaced grooves inspired by the ebony finish. Highlights catch individual grooves at the top and bottom, fading into the dark sides. Their direction stays fixed as the center label rotates.
-- Refined fade-in and fade-out when the disc is displayed in front of the sleeve. The compositing area now follows the disc’s position and rotation angle.
-- The main view and its reflection reuse the CD rim and spindle-hole clipping paths at a given size, reducing repeated calculations during rotation.
-- When the disc is fully retracted or exposure is set to 0, only the sleeve is drawn. Disc positioning and clipping are skipped.
-- Added regression checks for front-disc fades, the rim during rotation and clipping after a window resize. Updated the Chinese and English documentation and the version shown in the bug report template.
+- The four settings dialogs open more smoothly when the host is slow to respond. The framing editor opens with the active settings and any prepared cover. The custom disc order list is ready to drag while the artwork status updates in the background.
+- The framing preview follows rapid track changes and finds more external covers, including artwork shared by numbered disc folders and filenames that differ only in case.
+- The album picker has a single expand/collapse button and a rounded search field aligned with the list. If a framing save fails, the editor displays any cover that arrived during the save and allows another attempt.
+- Closing the editor or disabling the plugin releases pending work. A texture that fails to draw or release no longer prevents cleanup of other cached images.
 
-[Update history](CHANGELOG.md) (Chinese)
+[Release notes](CHANGELOG.md) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
 
 ## Roadmap
 
@@ -54,9 +52,9 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 
 ## Installation and use
 
-This candidate targets the supported SPW 1.19.0 and 1.19.3 builds. For real-player test results from previous releases, see the [release history](CHANGELOG.md).
+This version supports SPW 1.19.0 and 1.19.3. Windows Microsoft Store, Windows Steam and Ubuntu Linux Steam test results for previous releases are recorded in the [version history](CHANGELOG_HISTORY.md).
 
-1. Extract `SPW_Digital_Disc_v1.17.0.spmod` from the release ZIP. See the build instructions below to compile it yourself.
+1. Download the plugin from [GitHub Releases](https://github.com/tigerJX95/SPW-Digital-Disc/releases). If you use the ZIP package, extract `SPW_Digital_Disc_v1.18.0.spmod` first.
 2. In SPW's plugin manager, use the local plugin import option to select the `.spmod` file.
 3. Grant `class-transform` and `library-read` when prompted, enable the plugin, and restart SPW.
 4. Play a song from the local machine or an accessible network share. Click the bottom playback bar to open the primary detail page, then click the album cover to open the secondary display page.
@@ -72,11 +70,11 @@ Collapsing the entire playback detail page or disabling the plugin cancels unfin
 
 Open **封面裁切与盘面取景** (Cover Cropping and Disc Framing) in the plugin settings. Both tabs change how artwork appears on the secondary display. The original artwork file stays intact.
 
-The editor opens centered in the visible part of the player. Drag the empty space between the tabs and **Go to Playing Album** to move it. The album picker opens beside the editor. Opening or closing the list keeps the preview and footer buttons in place. The list prefers the right side and uses the left side or the screen edge when space is limited. Click **收起列表** (Hide List) to dismiss it.
+The editor opens centered in the visible part of the player. Drag the empty space between the tabs and **Go to Playing Album** to move it. The album picker opens beside the editor. Opening or closing the list keeps the preview and footer buttons in place. The list prefers the right side and uses the left side or the screen edge when space is limited. Click the same button, now labeled **收起列表** (Hide List), or press Esc in the list to hide it.
 
 The window opens with a preview of the album currently playing. After playback moves to another album, click **定位正在播放的专辑** (Go to Playing Album) at the upper right of either tab to switch the preview and edit that album. If the next track is on the same album, the button reloads that track's cover. Each album keeps its own draft until you click **Confirm** to save them together.
 
-The preview can reuse the current cover that the player has already loaded or read embedded art from tracks on the selected album. If embedded art is unavailable, the editor checks the track folder for JPG, JPEG, PNG, or WebP files with the same name as the audio file or album, or named `cover`, `folder`, `front`, or `album`. For example, with untagged FLAC files and a `Folder.PNG` in the same folder, the album thumbnail and editor preview can both read that image. Tracks in numbered disc folders such as `CD1` or `Disc 1` can also use artwork one level up if the sampled track folders have no usable cover. For example, `THE BEST OF 2008/CD1/01.flac` can use `THE BEST OF 2008/folder.jpg` even when the album tag differs from the folder name. Ordinary track folders are searched locally. After adding or replacing an image, click **重新读取封面** (Reload Cover).
+The preview can reuse the current cover that the player has already loaded or read embedded art from tracks on the selected album. If embedded art is unavailable, the editor checks the track folder for JPG, JPEG, PNG, or WebP files with the same name as the audio file or album, or named `cover`, `folder`, `front`, or `album`. For example, with untagged FLAC files and a `Folder.PNG` in the same folder, the album thumbnail and editor preview can both read that image. Tracks in numbered disc folders such as `CD1` or `Disc 1` can also use artwork one level up if the sampled track folders have no usable cover. For example, `THE BEST OF 2008/CD1/01.flac` can use `THE BEST OF 2008/folder.jpg` even when the album tag differs from the folder name. If the root contains `Intro.flac` and `Single.png` and the disc folder contains `CD1/Single.flac`, the preview can use the shared `Single.png`. An available `CD1/folder.png` takes priority over that shared image. Ordinary track folders are searched locally. After adding or replacing an image, click **重新读取封面** (Reload Cover).
 
 For thumbnails and framing previews decoded from embedded artwork or external files, the editor checks the source image. It accepts up to 32 MiB per file, 8192 pixels per side, and 16,777,216 pixels in total. A 4000 × 4000 cover fits the dimensions limit. A 5000 × 4000 cover is skipped and the search continues with the next available cover for that album.
 
@@ -252,7 +250,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.17.0.spmod
+SPW_Digital_Disc_v1.18.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.
