@@ -1,7 +1,13 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.graphics.ImageBitmap;
+import androidx.compose.ui.graphics.SkiaBackedCanvas;
+import androidx.compose.ui.graphics.SkiaBackedCanvas_skikoKt;
 import androidx.compose.ui.graphics.drawscope.DrawScope;
+import org.jetbrains.skia.FilterMipmap;
+import org.jetbrains.skia.FilterMode;
+import org.jetbrains.skia.Image;
+import org.jetbrains.skia.MipmapMode;
 
 /** Flat transparent artwork, cached for the lifetime of the plugin class loader. */
 final class ReelWordmark {
@@ -28,7 +34,13 @@ final class ReelWordmark {
  }
 
  private static class HubArtwork {
-  private static final ImageBitmap ARC=load("hub-arc.png");
+  private static final Image ARC=loadArc();
+  private static final FilterMipmap SAMPLING=new FilterMipmap(FilterMode.LINEAR,MipmapMode.LINEAR);
+  private static Image loadArc(){
+   try(var stream=ReelWordmark.class.getResourceAsStream("/reel-wordmark/hub-arc.png")){
+    return stream==null?null:Image.Companion.makeFromEncoded(stream.readAllBytes());
+   }catch(Exception|LinkageError unavailable){return null;}
+  }
   private static void initialize(){}
  }
 
@@ -47,8 +59,15 @@ final class ReelWordmark {
   return draw(scope,artwork.atWidth(width),x,y,width);
  }
 
- static boolean drawHub(DrawScope scope,float radius)throws Exception{
-  return draw(scope,HubArtwork.ARC,0,0,radius*.34f);
+ static boolean drawHub(DrawScope scope,float radius){
+  if(!(scope.getDrawContext().getCanvas() instanceof SkiaBackedCanvas canvas))return false;
+  Image art=HubArtwork.ARC;
+  if(art==null)return false;
+  float half=radius*.17f;
+  // Preserve fractional placement and use filtered whole-image minification for the thin lettering.
+  SkiaBackedCanvas_skikoKt.getNativeCanvas(canvas).drawImageRect(art,0,0,art.getWidth(),art.getHeight(),
+      -half,-half,half,half,HubArtwork.SAMPLING,null,false);
+  return true;
  }
 
  private static boolean draw(DrawScope scope,ImageBitmap bitmap,float x,float y,float width)throws Exception{

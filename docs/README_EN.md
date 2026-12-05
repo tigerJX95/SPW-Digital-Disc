@@ -4,18 +4,20 @@
 
 Adds a digital CD presentation to Salt Player (SPW), with a complete album cover and a CD extending from its right side.
 
-## v1.18.0 · Cover framing and settings dialogs
+## v1.19.0 · Host compatibility and disc animation fixes
 
-- The four settings dialogs open more smoothly when the host is slow to respond. The framing editor opens with the active settings and any prepared cover. The custom disc order list is ready to drag while the artwork status updates in the background.
-- The framing preview follows rapid track changes and finds more external covers, including artwork shared by numbered disc folders and filenames that differ only in case.
-- The album picker has a single expand/collapse button and a rounded search field aligned with the list. If a framing save fails, the editor displays any cover that arrived during the save and allows another attempt.
-- Closing the editor or disabling the plugin releases pending work. A texture that fails to draw or release no longer prevents cleanup of other cached images.
+- **Host compatibility.** Changes in SPW 1.20.0 on Windows Steam caused the previous plugin to fail its host checks. This release supports the updated interfaces and retains the SPW 1.19.0 and 1.19.3 profiles. Independent settings remain available if rendering cannot attach.
+- **Previously fixed symptoms.** Opening the display during a track change could briefly show the outgoing cover. Retracting the disc could shrink the cover too far before it jumped back to the left. Both fixes cover cases where the native cover is still transitioning.
+- **Newly diagnosed defects.** Fixes the disc jumping forward after a delayed frame and a clipped left border on Reset to Default. The animation jump also reproduces with the v1.18.0 timing logic.
+- **Display improvements.** Disc settings dialogs fit the available screen area, and long album and artist names scroll into view. Downsampling preserves more detail in the lettering on the open-reel hub.
 
 [Release notes](CHANGELOG.md) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
 
 ## Roadmap
 
-V1.14.0 refines disc materials. V1.15.0–V1.17.0 focus on animation, performance and host compatibility. V1.18.0 covers the security and defect audit, V1.19.0 focuses on visual consistency and detail, and V1.20.0 covers architecture integration and long-running validation.
+v1.20.0 focuses on architecture and long-running stability, with clearer boundaries between host interfaces, artwork caches and animation state. The plan is to raise the minimum host version to SPW 1.20.0 once all supported channels offer SPW 1.20.x and compatibility is confirmed.
+
+Later work will add adjustable zoom for the secondary display, optional integration with SPW Music Wallpaper, and a turntable display with a tonearm.
 
 ## Background
 
@@ -52,15 +54,15 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 
 ## Installation and use
 
-This version supports SPW 1.19.0 and 1.19.3. Windows Microsoft Store, Windows Steam and Ubuntu Linux Steam test results for previous releases are recorded in the [version history](CHANGELOG_HISTORY.md).
+This release supports SPW 1.20.0 on Windows Steam and retains the profiles for SPW 1.19.0 and 1.19.3 during the transition. Earlier compatibility records by platform are available in the [version history](CHANGELOG_HISTORY.md).
 
-1. Download the plugin from [GitHub Releases](https://github.com/tigerJX95/SPW-Digital-Disc/releases). If you use the ZIP package, extract `SPW_Digital_Disc_v1.18.0.spmod` first.
+1. Download the plugin from [GitHub Releases](https://github.com/tigerJX95/SPW-Digital-Disc/releases). If you use the ZIP package, extract `SPW_Digital_Disc_v1.19.0.spmod` first.
 2. In SPW's plugin manager, use the local plugin import option to select the `.spmod` file.
 3. Grant `class-transform` and `library-read` when prompted, enable the plugin, and restart SPW.
 4. Play a song from the local machine or an accessible network share. Click the bottom playback bar to open the primary detail page, then click the album cover to open the secondary display page.
 5. On the secondary page, click the cover or CD to return. The cover starts shrinking back to its original position as the disc finishes retracting. You can also return during enlargement or ejection. Repeated clicks are handled once.
 
-At Standard speed, ejection takes about 700 ms. Returning from a fully open disc takes about 650 ms, with the cover shrinking and sliding back over the last 230 ms. In cover-only mode, the return takes about 180 ms. If changing the window or another event makes the original position unavailable, the display returns after disc retraction. Returning during ejection preserves the current pose and brakes for up to about 80 ms before retracting.
+With regular frame updates, ejection takes about 700 ms at Standard speed. Delayed frames extend that time because the disc resumes from its last visible position. Returning from a fully open disc takes about 650 ms, with the cover shrinking and sliding back over the last 230 ms. In cover-only mode, the return takes about 180 ms. If changing the window or another event makes the original position unavailable, the display returns after disc retraction. Returning during ejection preserves the current pose and brakes for up to about 80 ms before retracting.
 
 After a track change, the plugin waits for a selection-stability interval of about 280 ms and for the cover and disc lookup to be ready before ejecting the disc. Further track changes during this interval replace the pending request; intermediate songs are not replayed in sequence. Once a cover source takes over, old nodes from that transition cannot overwrite it. When the page is collapsed to the playback bar and reopened, the plugin waits until the host has fully expanded before replaying the cover-first entry and disc eject animations. The expansion process does not consume the disc animation's time.
 
@@ -161,7 +163,7 @@ The disc and its reflection rotate together. With playback active, acceleration 
 
 ## Compatibility and limitations
 
-- SPW 1.19.0 and 1.19.3 rendering and state verification profiles are included. The three cover-entry classes and the cover painter are discovered dynamically. The painter retains a normalized implementation fingerprint; sheet-state, playback and artwork-loading classes retain their existing fingerprint checks.
+- Rendering and state verification profiles cover SPW 1.19.0, 1.19.3 and 1.20.0 on Windows Steam. The cover entry and painter are discovered dynamically. The painter keeps its normalized implementation fingerprint, and critical sheet-state, playback and artwork-loading classes keep their fingerprint checks. Settings can still open when rendering cannot attach.
 - Disc images are searched only in the audio file's directory using allowed filenames, without recursion, custom paths or automatic downloads.
 - JPG preparation masks the outer circle but does not detect the disc, remove backgrounds inside the circle or create a center hole.
 - If playback state cannot be read, rotation stops and logs `ROTATION_STATE_UNAVAILABLE`; artwork display retains its existing behavior.
@@ -198,7 +200,7 @@ These steps generate a `.spmod` plugin. You do not need these development tools 
 | JDK | Use the project's existing JDK 25 setup, including both `java` and `javac` |
 | Gradle | Install Gradle 9.8 |
 | Python | Python 3; on Windows, it must be available as the `python` command |
-| SPW host file | `app\ffmpeg-x64.dll` from the installation directory of the supported SPW 1.19.0 or 1.19.3 Microsoft Store version |
+| SPW host file | `app\ffmpeg-x64.dll` from a supported SPW installation, including SPW 1.20.0 on Windows Steam |
 
 Provide the host file from the matching SPW installation. A generic FFmpeg DLL with the same filename cannot be used instead. The host and development tools are not included in the source package.
 
@@ -250,7 +252,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.18.0.spmod
+SPW_Digital_Disc_v1.19.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.

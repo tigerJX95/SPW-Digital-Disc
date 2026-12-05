@@ -7,8 +7,10 @@ import net.bytebuddy.jar.asm.commons.*;
 
 /** Recognize the cover painter without depending on its obfuscated identifiers. */
 final class CoverPainterIdentity {
-    // Both verified 1.19.0 and 1.19.3 implementations produce this normalized hash.
-    private static final String VERIFIED = "d1eb28910b980960983b19abbfa73528230bc1f7154819005ff18bd522f8ce05";
+    // Normalized hashes of the verified 1.19.x and 1.20.0 desktop painters.
+    private static final Set<String> VERIFIED = Set.of(
+            "d1eb28910b980960983b19abbfa73528230bc1f7154819005ff18bd522f8ce05",
+            "17e7a34388554290160e597f25b83d2ec047bd83a73067228d97582548efad74");
     private static final String PAINTER = "androidx/compose/ui/graphics/painter/Painter";
     private static final Set<String> FIELDS = Set.of(
             "Lorg/jetbrains/skia/Shader;", "Landroidx/compose/ui/graphics/ShaderBrush;", "J");
@@ -71,7 +73,7 @@ final class CoverPainterIdentity {
     }
 
     static void verify(ClassReader reader) {
-        if (!VERIFIED.equals(fingerprint(reader))) {
+        if (!VERIFIED.contains(fingerprint(reader))) {
             throw new IllegalStateException("Cover painter implementation fingerprint differs: " + reader.getClassName());
         }
     }

@@ -1,7 +1,6 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.graphics.SkiaBackedCanvas_skikoKt;
-import androidx.compose.ui.graphics.SkiaBackedPath_skikoKt;
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope;
 import androidx.compose.ui.graphics.drawscope.DrawScope;
 import java.util.concurrent.ExecutorService;
@@ -122,7 +121,7 @@ final class GeneratedCdRaster implements AutoCloseable {
      return key.framing()==null?null:new RootRenderer.FramedArtwork(image,key.aspect(),key.framing());
     }
    };
-   RootRenderer.bakeCdArtwork(scope,source,key.aspect(),key.size(),SkiaBackedPath_skikoKt::Path);
+   RootRenderer.bakeCdArtwork(scope,source,key.aspect(),key.size(),ComposeHostBindings::path);
    return surface.makeImageSnapshot();
   }
  }

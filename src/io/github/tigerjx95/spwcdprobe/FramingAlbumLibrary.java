@@ -1,6 +1,7 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import com.xuncorp.spw.workshop.api.WorkshopApi;
+import com.xuncorp.spw.workshop.api.PluginPermission;
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -50,12 +51,18 @@ final class FramingAlbumLibrary {
   if(set.size()<TRACK_LIMIT&&source!=null&&!source.isBlank())set.add(source);
  }
 
+ static boolean canReadLibrary(){
+  try{return WorkshopApi.manager().isPermissionGranted(PluginPermission.LIBRARY_READ);}
+  catch(RuntimeException|LinkageError unavailable){return false;}
+ }
+
  static CompletionStage<List<Entry>> albums(){
+  if(!canReadLibrary())return CompletableFuture.failedFuture(new IllegalStateException("未授予曲库读取权限"));
   return WorkshopApi.library().getAllTracks().thenApplyAsync(FramingAlbumLibrary::group);
  }
 
  static Entry playingEntry(){
-  return entry(WorkshopApi.playback().getCurrentMediaItem());
+  return canReadLibrary()?entry(WorkshopApi.playback().getCurrentMediaItem()):null;
  }
 
  static Entry entry(MediaItem track){
@@ -83,6 +90,7 @@ final class FramingAlbumLibrary {
  }
 
  static CompletionStage<BufferedImage> cover(Entry album,int size){
+  if(!canReadLibrary())return CompletableFuture.completedFuture(null);
   return cover(album,size,id->WorkshopApi.library().getCoverById(id));
  }
  static CompletionStage<BufferedImage> cover(Entry album,int size,Function<String,CompletionStage<byte[]>> fetch){

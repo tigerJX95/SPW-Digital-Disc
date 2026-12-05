@@ -37,31 +37,50 @@ public class HostDiagnosticsTest {
   check(messages.size()==2&&messages.get(1).equals("ROTATION_STATE_RECOVERED stage=read"),"single recovery");
   fixture.broken=true;check(!reader.playing(messages::add)&&messages.size()==3,"new outage recorded");
  }
- private static void startup(Path dir,Set<PluginPermission> missing,String expected)throws Exception{
-  var manager=proxy(WorkshopApi.Manager.class,(p,m,a)->{
-   if(m.getName().equals("isPermissionGranted"))return !missing.contains(a[0]);
+ private static void startup(Path dir,Set<PluginPermission> missing,String diagnostic,boolean rejectHost)throws Exception{
+  Path config=dir.resolve("config.json");
+  var settingsManager=new DiscSettingsTest.Manager(config,DiscSettingsTest.helper(config));
+  var updates=new ArrayList<String>();
+  var ui=proxy(WorkshopApi.Ui.class,(p,m,a)->{
+   if(m.getName().equals("toast")){updates.add((String)a[0]);return null;}
    throw new AssertionError(m);
   });
-  WorkshopApi.Companion.setInstance(proxy(WorkshopApi.class,(p,m,a)->{
-   if(m.getName().equals("getManager"))return manager;
-   if(m.getName().equals("getHookRegistrar")&&missing.isEmpty())throw new IllegalStateException("private hook message");
-   throw new AssertionError(m);
+  var manager=proxy(WorkshopApi.Manager.class,(p,m,a)->switch(m.getName()){
+   case "isPermissionGranted" -> !missing.contains(a[0]);
+   case "createConfigManager" -> {updates.add("settings");yield settingsManager;}
+   default -> throw new AssertionError(m);
+  });
+  WorkshopApi.Companion.setInstance(proxy(WorkshopApi.class,(p,m,a)->switch(m.getName()){
+   case "getManager" -> manager;
+   case "getUi" -> ui;
+   case "getHookRegistrar" -> {
+    if(rejectHost||!missing.isEmpty())throw new AssertionError("must check host and permissions before requesting hooks");
+    throw new IllegalStateException("private hook message");
+   }
+   default -> throw new AssertionError(m);
   }));
   Path log=dir.resolve("cd-sample.log");Files.deleteIfExists(log);
-  var context=new PluginContext("test","candidate",dir.resolve("plugin.spmod").toString(),HostCompatibility.current().version(),Channel.Steam);
-  var plugin=new CdPageProbePlugin(context);
-  try{plugin.start();throw new AssertionError("startup should fail");}
-  catch(IllegalStateException error){
-   if(!missing.isEmpty())check(error.getMessage().equals("缺少插件权限："+expected),"only missing permissions");
-   else check(error.getCause()!=null,"startup retains cause");
-  }
+  var plugin=new CdPageProbePlugin(new PluginContext("test","candidate",dir.resolve("plugin.spmod").toString(),"test",Channel.Steam));
+  plugin.start();plugin.start();
+  try{
+   var settings=(DiscSettings)field(CdPageProbePlugin.class,"discSettings").get(plugin);
+   check(settings!=null&&settingsManager.listeners.size()==1,"settings remain installed");
+   check(((List<?>)field(CdPageProbePlugin.class,"handles").get(plugin)).isEmpty()
+       &&field(CdPageProbePlugin.class,"animationClock").get(plugin)==null,"display hooks and timer stay off");
+   check(updates.size()==2&&updates.getFirst().equals("settings")&&updates.getLast().contains("仍可打开插件设置"),
+       "one setup and one useful warning across repeated start");
+   var order=List.of("disc.jpg","disc.png","cd.jpg","cd.png");
+   check(settings.saveOrder(order),"usable local settings during degraded startup");
+   check(DiscSettingsTest.helper(config.resolveSibling(DiscSettings.APPEARANCE_CONFIG))
+       .get(DiscSettings.LOCAL_NAMES_KEY,"").equals(String.join(",",order)),"saved order persists");
+   if(missing.contains(PluginPermission.LIBRARY_READ))check(FramingAlbumLibrary.playingEntry()==null,"library unavailable without permission");
+  }finally{plugin.stop();}
+  check(settingsManager.listeners.isEmpty()&&settingsManager.closes==1,"degraded stop frees settings");
   var writer=(ExecutorService)field(CdPageProbePlugin.class,"logWriter").get(plugin);
   writer.submit(()->{}).get(5,TimeUnit.SECONDS);
   String text=Files.readString(log);
-  String diagnostic=missing.isEmpty()?"cover-status-hook cause=IllegalStateException":"permissions missing="+expected;
-  check(text.contains("HOST_DETECTED plugin=candidate")&&text.contains("START_FAILED stage="+diagnostic),text);
+  check(text.contains("HOST_DETECTED plugin=candidate")&&text.contains(diagnostic),text);
   check(!text.contains("private hook message"),"host exception text should stay out of diagnostics");
-  if(missing.isEmpty())check(text.contains("STOP SelfDraw disabled"),"partial startup cleanup");
  }
  public static void main(String[] args)throws Exception{
   rotation();
@@ -70,13 +89,17 @@ public class HostDiagnosticsTest {
   Path dir=Files.createTempDirectory("spw-host-diagnostic");
   var previous=WorkshopApi.Companion.instance;
   try{
-   startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM),"class-transform");
-   startup(dir,Set.of(PluginPermission.LIBRARY_READ),"library-read");
-   startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM,PluginPermission.LIBRARY_READ),"class-transform, library-read");
-   startup(dir,Set.of(),"");
+   if(Arrays.asList(args).contains("--unverified-host")){
+    startup(dir,Set.of(),"HOST_REJECTED stage=host-profile",true);
+   }else{
+    startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM),"DISPLAY_UNAVAILABLE stage=permissions missing=class-transform",false);
+    startup(dir,Set.of(PluginPermission.LIBRARY_READ),"DISPLAY_UNAVAILABLE stage=permissions missing=library-read",false);
+    startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM,PluginPermission.LIBRARY_READ),"DISPLAY_UNAVAILABLE stage=permissions missing=class-transform, library-read",false);
+    startup(dir,Set.of(),"DISPLAY_UNAVAILABLE stage=cover-status-hook cause=IllegalStateException",false);
+   }
   }finally{
    WorkshopApi.Companion.instance=previous;
-   Files.deleteIfExists(dir.resolve("cd-sample.log"));Files.delete(dir);
+   try(var paths=Files.walk(dir)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
   }
   System.out.println("PASS startup diagnostics, exact permissions, partial startup cleanup and rotation outage/recovery");
  }

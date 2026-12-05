@@ -48,11 +48,11 @@ final class CanvasWidget {
  }
  static boolean hasDrawingLayer(LayoutCoordinates coordinates){
   return coordinates instanceof NodeCoordinator coordinator&&coordinator.isAttached()
-      &&coordinator.getLayoutNode().getInnerLayerCoordinator$ui()!=null;
+      &&ComposeHostBindings.hasInnerLayer(coordinator.getLayoutNode());
  }
  static boolean requestDraw(LayoutCoordinates coordinates){
   if(!(coordinates instanceof NodeCoordinator coordinator)||!coordinator.isAttached())return false;
-  coordinator.getLayoutNode().invalidateLayer$ui();
+  ComposeHostBindings.invalidateLayer(coordinator.getLayoutNode());
   return true;
  }
 }

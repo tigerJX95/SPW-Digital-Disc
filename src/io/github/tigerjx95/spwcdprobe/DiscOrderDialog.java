@@ -2,6 +2,7 @@ package io.github.tigerjx95.spwcdprobe;
 
 import java.awt.BorderLayout;
 import java.awt.Dialog;
+import java.awt.Dimension;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
@@ -10,14 +11,16 @@ import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
-import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.List;
@@ -65,17 +68,35 @@ public final class DiscOrderDialog implements AutoCloseable {
   });
 
   dialog.setContentPane(content(settings.order(),settings::saveOrder,dialog::dispose,this::readStatus));
-  dialog.pack();
-  dialog.getRootPane().setWindowDecorationStyle(JRootPane.NONE);
-  dialog.setLocationRelativeTo(owner);
-  var screen=dialog.getGraphicsConfiguration();
-  var bounds=screen.getBounds();
-  var insets=Toolkit.getDefaultToolkit().getScreenInsets(screen);
-  int left=bounds.x+insets.left+12;
-  int right=bounds.x+bounds.width-insets.right-12;
-  int width=Math.min(dialog.getWidth(),Math.max(1,right-left));
-  dialog.setBounds(Math.clamp(dialog.getX(),left,right-width),dialog.getY(),width,dialog.getHeight());
+  fitSettingsWindow(dialog);
   dialog.setVisible(true);
+ }
+
+ static Rectangle settingsBounds(Dimension preferred,Rectangle screen,Rectangle anchor){
+  Rectangle size=CoverFramingDialog.fittedBounds(preferred,screen,null);
+  if(anchor==null)return size;
+  Rectangle visible=screen.intersection(anchor);
+  if(visible.isEmpty())return size;
+  size.x=Math.clamp(visible.x+(visible.width-size.width)/2,screen.x,screen.x+screen.width-size.width);
+  size.y=Math.clamp(visible.y+(visible.height-size.height)/2,screen.y,screen.y+screen.height-size.height);
+  return size;
+ }
+
+ static void fitSettingsWindow(JDialog dialog){
+  Window owner=dialog.getOwner();
+  boolean owned=owner!=null&&owner.isShowing();
+  var display=owned?owner.getGraphicsConfiguration():dialog.getGraphicsConfiguration();
+  dialog.setBounds(settingsBounds(dialog.getPreferredSize(),CoverFramingDialog.usableScreen(display),
+      owned?owner.getBounds():null));
+ }
+
+ static JScrollPane settingsScroll(JComponent controls){
+  var scroll=new JScrollPane(controls);
+  scroll.setBorder(BorderFactory.createEmptyBorder());
+  scroll.setOpaque(false);
+  scroll.getViewport().setOpaque(false);
+  scroll.getVerticalScrollBar().setUnitIncrement(16);
+  return scroll;
  }
 
  private CompletableFuture<DiscSettings.ArtworkSource> readStatus(){
@@ -170,7 +191,7 @@ public final class DiscOrderDialog implements AutoCloseable {
   };
   content.setBorder(BorderFactory.createEmptyBorder(16,24,14,24));
   content.add(heading,BorderLayout.NORTH);
-  content.add(list,BorderLayout.CENTER);
+  content.add(settingsScroll(list),BorderLayout.CENTER);
   var status=label(" ",15,Font.BOLD,TEXT);
   status.putClientProperty("html.disable",Boolean.TRUE);
   var orderEffect=label(" ",14,Font.PLAIN,new Color(0xffcf87));
@@ -284,11 +305,13 @@ public final class DiscOrderDialog implements AutoCloseable {
   @Override protected void paintComponent(Graphics graphics){
    var g=(Graphics2D)graphics.create();
    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+   g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL,RenderingHints.VALUE_STROKE_PURE);
+   var outline=new RoundRectangle2D.Float(.5f,.5f,getWidth()-1f,getHeight()-1f,14,14);
    boolean hover=getModel().isRollover();
    g.setColor(primary?(hover?BLUE.brighter():BLUE):new Color(255,255,255,hover?30:16));
-   g.fillRoundRect(0,0,getWidth()-1,getHeight()-1,14,14);
+   g.fill(outline);
    g.setColor(hasFocus()?TEXT:new Color(255,255,255,32));
-   g.drawRoundRect(0,0,getWidth()-1,getHeight()-1,14,14);
+   g.draw(outline);
    g.dispose();
    super.paintComponent(graphics);
   }

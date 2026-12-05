@@ -1,7 +1,6 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.graphics.SkiaBackedCanvas_skikoKt;
-import androidx.compose.ui.graphics.SkiaBackedPath_skikoKt;
 import androidx.compose.ui.graphics.SkiaImageAsset_skikoKt;
 import androidx.compose.ui.graphics.Path;
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope;
@@ -41,7 +40,7 @@ final class RenderWarmup {
    // Use the visible Canvas dimensions for the shader cache without allocating a full-size raster.
    float scale=Math.min((float)WIDTH/target.width(),(float)HEIGHT/target.height());
    params.getCanvas().scale(scale,scale);
-   return draw(scope,SkiaBackedPath_skikoKt::Path,
+   return draw(scope,ComposeHostBindings::path,
        (destination,w,h)->DiscImage.drawBitmap(destination,image,8,8,w*.5f,h*.5f,Math.max(w,h)),
        new ReflectionRenderer(),appearance,target);
   }

@@ -87,7 +87,7 @@ final class HostCoverBridge {
             }catch(ReflectiveOperationException | RuntimeException ignored){}
             return false;
         }))return true;
-        for(LayoutNode child:node.getChildren$ui())if(visitPainters(child,visitor))return true;
+        for(LayoutNode child:ComposeHostBindings.children(node))if(visitPainters(child,visitor))return true;
         return false;
     }
     static void invalidate(LayoutCoordinates root){
@@ -96,7 +96,7 @@ final class HostCoverBridge {
     private static void invalidate(LayoutNode node){
         if(!node.isAttached())return;
         // Restore root/reflection caches too, not only the Image's own layer.
-        node.getInnerCoordinator$ui().invalidateLayer();
-        for(LayoutNode child:node.getChildren$ui())invalidate(child);
+        ComposeHostBindings.inner(node).invalidateLayer();
+        for(LayoutNode child:ComposeHostBindings.children(node))invalidate(child);
     }
 }

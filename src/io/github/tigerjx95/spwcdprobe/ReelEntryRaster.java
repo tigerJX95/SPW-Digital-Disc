@@ -1,7 +1,6 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.graphics.SkiaBackedCanvas_skikoKt;
-import androidx.compose.ui.graphics.SkiaBackedPath_skikoKt;
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope;
 import androidx.compose.ui.graphics.drawscope.DrawScope;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -95,7 +94,7 @@ final class ReelEntryRaster implements AutoCloseable {
    var params=scope.getDrawParams();
    params.setCanvas(SkiaBackedCanvas_skikoKt.asComposeCanvas(surface.getCanvas()));
    params.getClass().getMethod("setSize-uvyYCjk",long.class).invoke(params,RootRenderer.pack(SIZE,SIZE));
-   RootRenderer.bakeSolidReel(scope,SIZE*.5f,SkiaBackedPath_skikoKt::Path,color);
+   RootRenderer.bakeSolidReel(scope,scope,SIZE*.5f,ComposeHostBindings::path,color);
    image=surface.makeImageSnapshot();
   }
   return new Raster(){

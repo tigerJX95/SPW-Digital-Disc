@@ -157,6 +157,67 @@ public class SettingsPopupInteractionTest {
   }finally{releaseStatus.countDown();}
   System.out.println("PASS pending album selection, newest dialog, saved style on reopen, single in-flight order status and close");
  }
+ private static JDialog openAlbumTitle()throws Exception{
+  DiscAppearanceDialog.openAlbum();
+  for(int i=0;i<100;i++){
+   var dialog=shown("当前专辑盘面样式");
+   if(dialog!=null)return dialog;
+   Thread.sleep(10);
+  }
+  throw new AssertionError("album style dialog did not open");
+ }
+ private static void waitForTitleOffset(JViewport viewport,java.util.function.IntPredicate reached)throws Exception{
+  long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9);
+  var position=new Point();
+  do{
+   EventQueue.invokeAndWait(()->position.setLocation(viewport.getViewPosition()));
+   if(reached.test(position.x))return;
+   Thread.sleep(30);
+  }while(System.nanoTime()<deadline);
+  throw new AssertionError("unexpected horizontal title offset "+position.x);
+ }
+ private static void checkScrollingAlbumTitle(DiscSettingsTest.Manager manager)throws Exception{
+  String name="<html>Strong Heart & Mai Kuraki Premium Live One for all, All for one　中文专辑特别版 2026 ～ Encore";
+  String artist="倉木麻衣";
+  var album=new AtomicReference<>(new DiscSettings.AlbumKey(name,artist,2026,null));
+  try(var settings=new DiscSettings(manager,values->{},()->new DiscSettings.ArtworkSource("默认盘面"),album::get)){
+   var dialog=openAlbumTitle();
+   var title=new AtomicReference<JViewport>();
+   var overflow=new AtomicInteger();
+   EventQueue.invokeAndWait(()->{
+    var viewport=find(dialog,JViewport.class,v->v.getView() instanceof JLabel);
+    if(viewport==null)throw new AssertionError("scrolling album title missing");
+    title.set(viewport);
+    var label=(JLabel)viewport.getView();
+    if(!label.getText().equals(name+" · "+artist)||label.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey)!=null
+      ||!label.getToolTipText().contains("&lt;html&gt;Strong Heart &amp;")){
+     throw new AssertionError("title lost text or parsed album metadata as HTML");
+    }
+    overflow.set(label.getPreferredSize().width-viewport.getExtentSize().width);
+    if(overflow.get()<=0)throw new AssertionError("sample title must overflow its viewport");
+   });
+   waitForTitleOffset(title.get(),x->x>0);
+   waitForTitleOffset(title.get(),x->x==overflow.get());
+   waitForTitleOffset(title.get(),x->x==0);
+   waitForTitleOffset(title.get(),x->x>0);
+   EventQueue.invokeAndWait(dialog::dispose);
+   waitForTitleOffset(title.get(),x->x==0);
+   album.set(new DiscSettings.AlbumKey("短专辑",artist,2026,null));
+   var shortDialog=openAlbumTitle();
+   EventQueue.invokeAndWait(()->{
+    var viewport=find(shortDialog,JViewport.class,v->v.getView() instanceof JLabel);
+    if(viewport==null||viewport.getView().getPreferredSize().width>viewport.getExtentSize().width)
+     throw new AssertionError("short title unexpectedly overflows");
+    title.set(viewport);
+   });
+   Thread.sleep(1300);
+   EventQueue.invokeAndWait(()->{
+    if(title.get().getViewPosition().x!=0)throw new AssertionError("short title scrolls unnecessarily");
+    shortDialog.dispose();
+   });
+  }
+  System.out.println("PASS album title scrolls to its full end, restarts, stops on close and keeps a fitting title static");
+ }
  public static void main(String[] args)throws Exception{
   boolean compare=Arrays.asList(args).contains("--compare");
   var configReads=new Counter();
@@ -192,6 +253,10 @@ public class SettingsPopupInteractionTest {
     checkOutstandingReads(manager,robot);
     return;
    }
+   if(Arrays.asList(args).contains("--album-title")){
+    checkScrollingAlbumTitle(manager);
+    return;
+   }
    for(var action:ACTIONS)open(action,robot);
    for(int delay:List.of(0,20)){
     configReads.delay=artworkReads.delay=delay;
@@ -209,7 +274,10 @@ public class SettingsPopupInteractionTest {
       throw new AssertionError("blocking settings lookup on EDT: "+action.title);
     }
    }
-   if(!compare)checkOutstandingReads(manager,robot);
+   if(!compare){
+    checkOutstandingReads(manager,robot);
+    checkScrollingAlbumTitle(manager);
+   }
   }finally{EventQueue.invokeAndWait(()->{for(Window window:Window.getWindows())window.dispose();});}
  }
 }

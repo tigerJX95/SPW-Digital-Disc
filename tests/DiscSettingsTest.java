@@ -332,7 +332,31 @@ public class DiscSettingsTest {
    check(reopened.appearance().equals(replacement),"retried default survives restart");
   }
  }
+ static void checkActionButtonOutline(){
+  var button=new DiscOrderDialog.ActionButton("恢复默认",false);
+  button.setSize(80,36);
+  for(double scale:new double[]{1,1.25,1.5,1.75,2}){
+   var image=new java.awt.image.BufferedImage(180,85,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+   var graphics=image.createGraphics();
+   graphics.translate(5,5);
+   graphics.scale(scale,scale);
+   graphics.translate(3,0); // Exercise a fractional device-pixel origin.
+   graphics.clipRect(0,0,button.getWidth(),button.getHeight());
+   button.paint(graphics);
+   graphics.dispose();
+   int left=(int)Math.floor(5+3*scale),right=(int)Math.ceil(5+83*scale)-1;
+   for(int y=5+(int)(12*scale);y<5+(int)(24*scale);y++){
+    int leftAlpha=0,rightAlpha=0;
+    for(int dx=0;dx<3;dx++){
+     leftAlpha=Math.max(leftAlpha,image.getRGB(left+dx,y)>>>24);
+     rightAlpha=Math.max(rightAlpha,image.getRGB(right-dx,y)>>>24);
+    }
+    check(leftAlpha>=29&&rightAlpha>=29,"both button sides retain the stroke at scale "+scale);
+   }
+  }
+ }
  public static void main(String[] args)throws Exception{
+  SwingUtilities.invokeAndWait(DiscSettingsTest::checkActionButtonOutline);
   Path file=Files.createTempDirectory("disc-settings").resolve("config.json");
   ConfigHelper config=helper(file);Manager manager=new Manager(file,config);var values=new ArrayList<Integer>();
   DiscSettings settings=new DiscSettings(manager,v->values.add(v.amount()));check(values.equals(List.of(50)),"fresh profile preserves default view");

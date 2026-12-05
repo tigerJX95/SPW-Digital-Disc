@@ -11,6 +11,19 @@ import java.util.*;
 import javax.imageio.ImageIO;
 public class RootRasterTest {
  static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
+ static Object gradientMember(Object brush,String name)throws Exception{
+  try{return brush.getClass().getMethod(name+"$ui_graphics").invoke(brush);}
+  catch(NoSuchMethodException renamed){
+   return brush.getClass().getMethod(name+"$org_jetbrains_compose_ui_ui_graphics").invoke(brush);
+  }
+ }
+ @SuppressWarnings("unchecked")
+ static java.util.List<Float> gradientStops(Object brush)throws Exception{
+  return (java.util.List<Float>)gradientMember(brush,"getStops");
+ }
+ static java.util.List<?> gradientColors(Object brush)throws Exception{
+  return (java.util.List<?>)gradientMember(brush,"getColors");
+ }
  static class Raster {
   final BufferedImage bitmap;Graphics2D graphics;final float width,height;
   record Saved(AffineTransform transform,java.awt.Shape clip,Graphics2D parent,BufferedImage layer,float alpha){}
@@ -105,9 +118,9 @@ public class RootRasterTest {
      case "drawRect-AsUm42w"->{
       if((Integer)a[6]!=6||a[4]!=androidx.compose.ui.graphics.drawscope.Fill.INSTANCE)throw new AssertionError("reflection mask uses non-null Fill and DstIn");
       var brush=(androidx.compose.ui.graphics.LinearGradient)a[0];
-      long start=(Long)brush.getClass().getMethod("getStart-F1C5BW0$ui_graphics").invoke(brush),end=(Long)brush.getClass().getMethod("getEnd-F1C5BW0$ui_graphics").invoke(brush);
+      long start=(Long)gradientMember(brush,"getStart-F1C5BW0"),end=(Long)gradientMember(brush,"getEnd-F1C5BW0");
       var unbox=androidx.compose.ui.graphics.Color.class.getMethod("unbox-impl");
-      var colors=brush.getColors$ui_graphics();int first=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(0))),last=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(1)));
+      var colors=gradientColors(brush);int first=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(0))),last=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(1)));
       var composite=graphics.getComposite();var paint=graphics.getPaint();graphics.setComposite(java.awt.AlphaComposite.DstIn);
       graphics.setPaint(new java.awt.GradientPaint(0,RootRenderer.y(start),new Color(first,true),0,RootRenderer.y(end),new Color(last,true)));
       long pos=(Long)a[1],size=(Long)a[2];graphics.fill(new Rectangle2D.Float(RootRenderer.x(pos),RootRenderer.y(pos),RootRenderer.x(size),RootRenderer.y(size)));
@@ -138,8 +151,8 @@ public class RootRasterTest {
        sweep(brush,shape);return null;
       }
       if(a[0] instanceof androidx.compose.ui.graphics.LinearGradient brush){
-       long start=(Long)brush.getClass().getMethod("getStart-F1C5BW0$ui_graphics").invoke(brush),end=(Long)brush.getClass().getMethod("getEnd-F1C5BW0$ui_graphics").invoke(brush);
-       var stops=brush.getStops$ui_graphics();var colors=brush.getColors$ui_graphics();
+       long start=(Long)gradientMember(brush,"getStart-F1C5BW0"),end=(Long)gradientMember(brush,"getEnd-F1C5BW0");
+       var stops=gradientStops(brush);var colors=gradientColors(brush);
        float[] fractions=new float[stops.size()];Color[] palette=new Color[colors.size()];
        var unbox=androidx.compose.ui.graphics.Color.class.getMethod("unbox-impl");
        for(int i=0;i<stops.size();i++){fractions[i]=stops.get(i);palette[i]=new Color((Integer)toArgb.invoke(null,unbox.invoke(colors.get(i))),true);}
@@ -153,8 +166,8 @@ public class RootRasterTest {
       }
       if(a[4]!=Fill.INSTANCE||(Integer)a[6]!=3)throw new AssertionError("radial hub requires Fill and SrcOver");
       var brush=(androidx.compose.ui.graphics.RadialGradient)a[0];
-      long center=(Long)brush.getClass().getMethod("getCenter-F1C5BW0$ui_graphics").invoke(brush);
-      float radius=brush.getRadius$ui_graphics();var stops=brush.getStops$ui_graphics();var colors=brush.getColors$ui_graphics();
+      long center=(Long)gradientMember(brush,"getCenter-F1C5BW0");
+      float radius=(Float)gradientMember(brush,"getRadius");var stops=gradientStops(brush);var colors=gradientColors(brush);
       float[] fractions=new float[stops.size()];Color[] palette=new Color[colors.size()];
       var unbox=androidx.compose.ui.graphics.Color.class.getMethod("unbox-impl");
       for(int i=0;i<stops.size();i++){fractions[i]=stops.get(i);palette[i]=new Color((Integer)toArgb.invoke(null,unbox.invoke(colors.get(i))),true);}
@@ -174,8 +187,8 @@ public class RootRasterTest {
    });
   }
   void sweep(androidx.compose.ui.graphics.SweepGradient brush,Shape shape)throws Exception{
-   var stops=brush.getStops$ui_graphics();
-   var colors=brush.getColors$ui_graphics();
+   var stops=gradientStops(brush);
+   var colors=gradientColors(brush);
    var unbox=androidx.compose.ui.graphics.Color.class.getMethod("unbox-impl");
    int[] palette=new int[colors.size()];
    for(int i=0;i<palette.length;i++)palette[i]=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(i)));

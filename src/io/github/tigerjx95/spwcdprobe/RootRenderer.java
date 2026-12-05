@@ -187,11 +187,11 @@ final class RootRenderer {
   paint(scope,ratio,new Source(){
    public void draw(DrawScope s,float w,float h)throws Exception{enter.run();try{DRAW.invoke(painter,s,pack(w,h),1f,null);}finally{leave.run();}}
    public boolean blankDisc(){return blank;}
-  },disc,SkiaBackedPath_skikoKt::Path,exposure,amount,front,layer,angle,style,color,false,reelColor,coverLayer,coverRadius);
+  },disc,ComposeHostBindings::path,exposure,amount,front,layer,angle,style,color,false,reelColor,coverLayer,coverRadius);
  }
  static void paint(DrawScope scope,float aspect,Source source)throws Exception{paint(scope,aspect,source,(s,x,y,d)->false);}
  static void paint(DrawScope scope,float aspect,Source source,Disc disc)throws Exception{
-  paint(scope,aspect,source,disc,SkiaBackedPath_skikoKt::Path);
+  paint(scope,aspect,source,disc,ComposeHostBindings::path);
  }
  static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths)throws Exception{
   paint(scope,aspect,source,disc,paths,1f);

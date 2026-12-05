@@ -25,7 +25,7 @@ public class ContinuousCoverTest {
    return;
   }
   Object frame=ctor.newInstance(plugin);
-  field(type,"secondary").setBoolean(frame,true);field(type,"sheet").set(frame,new PlayerSheetState(null));
+  field(type,"secondary").setBoolean(frame,true);field(type,"sheet").set(frame,new PlayerSheetState());
   ((MutableState<Boolean>)field(type,"ready").get(frame)).setValue(true);
   LayoutCoordinates root=(LayoutCoordinates)Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),new Class[]{LayoutCoordinates.class},(p,m,a)->{
    if(m.getName().equals("isAttached"))return true;throw new AssertionError(m);
@@ -117,10 +117,55 @@ public class ContinuousCoverTest {
   restore.invoke(frame);check(last.closes==1&&field(type,"pendingCover").get(frame)==null&&pass.getValue()==null,"page exit releases retained image and restores native layer");
   OpenRotationTest.main(new String[0]);
   nativeReturn(ctor.newInstance(plugin));
+  captureCurrentPrimaryCover(plugin,ctor.newInstance(plugin));
   unavailableRotation(plugin,ctor.newInstance(plugin));
   unavailableReturn(plugin,ctor.newInstance(plugin));
   System.out.println("PASS real production Frame: 100 playback-before- and playback-after-observer handoffs without native-layout gap, placeholder cannot eject, stationary cover, fresh-source atomic swap, exact disposal, rapid changes, no-media and page-exit cleanup");
   System.out.println("Native pixels and settled visibility are doubles; native Windows playback is outside this offline test.");
+ }
+
+ @SuppressWarnings("unchecked") static void captureCurrentPrimaryCover(CdPageProbePlugin plugin,Object frame)throws Exception{
+  var type=frame.getClass();
+  field(type,"nativeLyrics").setBoolean(frame,true);
+  field(type,"sheet").set(frame,new PlayerSheetState());
+  var oldPainter=new HostCoverBridge.Decoded(new DiscImage());
+  var newPainter=new HostCoverBridge.Decoded(new DiscImage());
+  var oldRect=new Rect(175,175,521,521);
+  var newRect=new Rect(180,240,640,700);
+  var oldCoords=(LayoutCoordinates)Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),
+      new Class[]{LayoutCoordinates.class},(p,m,a)->true);
+  var root=(LayoutCoordinates)Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),
+      new Class[]{LayoutCoordinates.class},(p,m,a)->m.getName().equals("isAttached")?(Object)true:a[0]==oldCoords?oldRect:newRect);
+  field(type,"nativeRoot").set(frame,root);field(type,"viewportRoot").set(frame,root);
+  var viewport=(MutableState<Object>)field(type,"viewport").get(frame);
+  var viewportCtor=viewport.getValue().getClass().getDeclaredConstructors()[0];viewportCtor.setAccessible(true);
+  viewport.setValue(viewportCtor.newInstance(1644,1024));
+  var frames=(List<java.lang.ref.WeakReference<Object>>)field(CdPageProbePlugin.class,"frames").get(plugin);
+  frames.add(new java.lang.ref.WeakReference<>(frame));
+  field(CdPageProbePlugin.class,"running").setBoolean(plugin,true);
+  var entry=new AtomicReference<PlaybackExtensionPoint.MediaItem>();
+  var playback=Proxy.newProxyInstance(WorkshopApi.class.getClassLoader(),new Class[]{WorkshopApi.Playback.class},(p,m,a)->entry.get());
+  var oldApi=WorkshopApi.Companion.instance;
+  var observe=CdPageProbePlugin.class.getDeclaredMethod("observeSources");observe.setAccessible(true);
+  var capture=type.getDeclaredMethod("captureCoverOrigin");capture.setAccessible(true);
+  try{
+   WorkshopApi.Companion.setInstance((WorkshopApi)Proxy.newProxyInstance(WorkshopApi.class.getClassLoader(),
+       new Class[]{WorkshopApi.class},(p,m,a)->m.getName().equals("getPlayback")?playback:null));
+   entry.set(new PlaybackExtensionPoint.MediaItem("old","artist","old","artist","old.flac","1",2020,"",0,0,false,true));
+   HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(oldPainter,oldCoords,600*600));
+   observe.invoke(plugin);
+   entry.set(new PlaybackExtensionPoint.MediaItem("new","artist","new","artist","new.flac","2",2020,"",0,0,false,true));
+   check(capture.invoke(frame)==null,"opening during a primary track fade cannot anchor to the old cover");
+   HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(oldPainter,oldCoords,600*600),
+       new HostCoverBridge.Image(newPainter,root,460*460));
+   var origin=capture.invoke(frame);
+   check(origin!=null&&newRect.equals(field(origin.getClass(),"bounds").get(origin)),
+       "the clicked cover uses the latest song even while its larger predecessor remains");
+  }finally{
+   WorkshopApi.Companion.instance=oldApi;
+   frames.removeIf(ref->ref.get()==frame);
+  }
+  System.out.println("PASS primary track fade does not hand off the old album or its bounds");
  }
 
  @SuppressWarnings("unchecked") static Method prepareUnavailablePlayback(CdPageProbePlugin plugin,Object frame,long start)throws Exception{
@@ -131,7 +176,7 @@ public class ContinuousCoverTest {
   }catch(RuntimeException expected){}
   var type=frame.getClass();
   field(type,"secondary").setBoolean(frame,true);
-  field(type,"sheet").set(frame,new PlayerSheetState(null));
+  field(type,"sheet").set(frame,new PlayerSheetState());
   var sync=type.getDeclaredMethod("syncVisibility",boolean.class);
   sync.setAccessible(true);
   sync.invoke(frame,true);
@@ -374,6 +419,23 @@ public class ContinuousCoverTest {
   check(!retain.getValue()&&toggles.get()==7,"a small size difference no longer forces a timeout");
   clear.invoke(frame);
   System.out.println("PASS recorded 8 px size difference with 3 px horizontal and 4 px vertical center drift");
+  var temporaryOrigin=new Rect(236,184,584,532);
+  var settledPrimary=new Rect(178,242,642,706);
+  originField.set(frame,originCtor.newInstance(viewport.getValue(),temporaryOrigin));
+  field(type,"coverHandoff").set(frame,CoverHandoff.from(temporaryOrigin,650,1));
+  bounds.set(settledPrimary);
+  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  close.invoke(frame,start,(Runnable)toggles::incrementAndGet,true);
+  end=start+650_000_000L;
+  advance.invoke(frame,start+365_000_000L);
+  advance.invoke(frame,start+380_000_000L);advance.invoke(frame,start+396_000_000L);
+  advance.invoke(frame,start+476_000_000L);
+  check(adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(0,116,116)),
+      "a 75 percent crossfade origin converges to the settled primary slot during retraction");
+  advance.invoke(frame,end-16_000_000L);advance.invoke(frame,end);
+  check(!retain.getValue()&&toggles.get()==8,"handoff completes at the restored full size without a timeout");
+  clear.invoke(frame);
+  System.out.println("PASS return from the recorded 75 percent raised crossfade pose to the settled primary cover");
   System.out.println("PASS native return starts during retraction, eases measured position drift without resizing, and guards centered frames");
  }
 }
