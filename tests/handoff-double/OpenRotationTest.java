@@ -53,7 +53,7 @@ public class OpenRotationTest {
   field(binding.getClass(),"player").set(binding,OpenRotationTest.class.getMethod("getPlayer"));
   field(binding.getClass(),"isPlaying").set(binding,OpenRotationTest.class.getMethod("isPlaying"));
   field(frameType,"secondary").setBoolean(frame,true);
-  field(frameType,"sheet").set(frame,new PlayerSheetState(null));
+  field(frameType,"sheet").set(frame,new PlayerSheetState());
   var coords=Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),new Class[]{LayoutCoordinates.class},(p,m,a)->{
    if(m.getName().equals("isAttached"))return true;
    if(m.equals(PainterDrawBinding.LAYOUT_SIZE))return 0L;
@@ -79,8 +79,9 @@ public class OpenRotationTest {
    motion.ready(start);
    // The last OPENING paint can have the same rounded pose as OPEN.
    // No new Canvas pass is delivered during the following timer ticks.
-   var advance=frameType.getDeclaredMethod("advanceMotion",long.class);advance.setAccessible(true);
-   advance.invoke(frame,start+799_900_000L);
+   motion.tick(start+799_900_000L);
+   ((MutableState<DiscTransition.Pose>)field(frameType,"pose").get(frame)).setValue(motion.pose());
+   field(frameType,"drawnEntryPose").set(frame,motion.pose());
    check(motion.phase()==DiscTransition.Phase.OPENING&&motion.pose().exposed()==1f,
        "last opening pose already rounds to full exposure");
    SERVICE.playing=true;

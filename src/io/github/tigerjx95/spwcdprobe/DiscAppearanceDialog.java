@@ -1,6 +1,9 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
@@ -78,8 +81,7 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   dialog.setContentPane(playing!=null?albumContent(dialog,album,playing.source()):
       content(settings.displayedAppearance(),value->saveInBackground(dialog,()->saveDefault(value),"无法保存盘面样式。"),
           ()->{if(!saving)dialog.dispose();},"默认盘面样式",null,null,null));
-  dialog.pack();
-  dialog.setLocationRelativeTo(owner);
+  fitSettingsWindow(dialog);
   dialog.setVisible(true);
  }
 
@@ -147,6 +149,55 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   return label;
  }
 
+ private static final class AlbumTitleViewport extends JViewport {
+  private static final int PAUSE_MS=1000;
+  private static final double PIXELS_PER_MS=.06;
+  private final JLabel title;
+  private final Timer timer=new Timer(30,event->scroll());
+  private int distance;
+  private long started;
+
+  AlbumTitleViewport(String description){
+   title=plainAlbumLabel("");
+   title.setText(description);
+   title.setToolTipText("<html>"+description.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")+"</html>");
+   setScrollMode(JViewport.SIMPLE_SCROLL_MODE);
+   setOpaque(false);
+   setView(title);
+   addComponentListener(new ComponentAdapter(){
+    @Override public void componentResized(ComponentEvent event){updateScrolling();}
+   });
+   addHierarchyListener(event->{
+    if((event.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0)updateScrolling();
+   });
+  }
+
+  @Override public Dimension getPreferredSize(){
+   var preferred=super.getPreferredSize();
+   return new Dimension(Math.min(preferred.width,440),preferred.height);
+  }
+
+  private void updateScrolling(){
+   int width=getExtentSize().width;
+   int overflow=isShowing()&&width>0?Math.max(0,title.getPreferredSize().width-width):0;
+   if(overflow==distance)return;
+   distance=overflow;
+   setViewPosition(new Point());
+   timer.stop();
+   if(distance>0){
+    started=System.nanoTime();
+    timer.start();
+   }
+  }
+
+  private void scroll(){
+   double elapsed=(System.nanoTime()-started)/1_000_000.;
+   double cycle=elapsed%(distance/PIXELS_PER_MS+2*PAUSE_MS);
+   int x=(int)Math.min(distance,Math.max(0,cycle-PAUSE_MS)*PIXELS_PER_MS);
+   if(x!=getViewPosition().x)setViewPosition(new Point(x,0));
+  }
+ }
+
  static JComponent content(DiscSettings.Appearance initial,Predicate<DiscSettings.Appearance> save,Runnable close){
   return content(initial,value->{
    if(save.test(value))close.run();
@@ -163,11 +214,9 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   header.add(label(title,22,Font.BOLD,TEXT),BorderLayout.CENTER);
   if(scopeAction!=null)header.add(scopeAction,BorderLayout.EAST);
   if(subtitle!=null){
-   var albumLabel=plainAlbumLabel(subtitle);
-   albumLabel.setToolTipText("<html>"+subtitle.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")+"</html>");
    var details=new JPanel(new GridLayout(0,1,0,4));
    details.setOpaque(false);
-   details.add(albumLabel);
+   details.add(new AlbumTitleViewport(subtitle));
    String source="打开时的盘面："+artwork.description();
    var sourceLabel=label(source.length()>52?source.substring(0,52)+"…":source,14,Font.PLAIN,MUTED);
    sourceLabel.setToolTipText(source);
@@ -225,7 +274,7 @@ public final class DiscAppearanceDialog implements AutoCloseable {
     reelSection.setVisible(style.reel());
     colorSection.setVisible(enabled);
     var dialog=SwingUtilities.getWindowAncestor(panel);
-    if(dialog!=null)dialog.pack();
+    if(dialog instanceof JDialog settingsWindow)fitSettingsWindow(settingsWindow);
    }
   };
   var styleRow=new JPanel(new GridLayout(1,4,8,0));
@@ -259,7 +308,7 @@ public final class DiscAppearanceDialog implements AutoCloseable {
   fields.add(reelSection);
   fields.add(reelPalette);
   for(var button:reelSection.getComponents())((JToggleButton)button).addActionListener(event->refresh.run());
-  panel.add(fields,BorderLayout.CENTER);
+  panel.add(settingsScroll(fields),BorderLayout.CENTER);
   refresh.run();
 
   var actions=new JPanel(new GridLayout(1,2,14,0));

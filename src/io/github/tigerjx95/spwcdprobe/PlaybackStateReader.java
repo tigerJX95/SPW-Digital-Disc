@@ -1,10 +1,11 @@
 package io.github.tigerjx95.spwcdprobe;
+import com.xuncorp.spw.workshop.api.WorkshopApi;
 import java.lang.reflect.*;
 import java.util.function.Consumer;
 /** Per-host read-only binding. PlaybackService's base class name is not stable. */
 final class PlaybackStateReader {
  private Field service;
- private Method player,isPlaying;
+ private Method player,isPlaying,publicIsPlaying;
  private boolean readFailed,unsupported;
  static Method resolvePlaying(Class<?> playerType)throws NoSuchMethodException{
   Method match=null;
@@ -21,10 +22,21 @@ final class PlaybackStateReader {
  private void verifyHost(){HostCompatibility.current().verifyPlayback(getClass().getClassLoader());}
  boolean prepare(Consumer<String> report){
   if(unsupported)return false;
-  if(service!=null)return true;
+  if(service!=null||publicIsPlaying!=null)return true;
   try{
    // A structural mismatch is stable for this plugin class loader.
    unsupported=true;
+   try{
+    var method=WorkshopApi.Playback.class.getMethod("isPlaying");
+    if(method.getReturnType()!=boolean.class||Modifier.isStatic(method.getModifiers())){
+     throw new IllegalStateException("Unexpected Workshop playback state signature");
+    }
+    publicIsPlaying=method;
+    unsupported=false;
+    return true;
+   }catch(NoSuchMethodException legacy){
+    if(HostCompatibility.current().playback().isEmpty())throw legacy;
+   }
    verifyHost();
    ClassLoader loader=getClass().getClassLoader();
    Field next=Class.forName("com.xuncorp.voxzen.service.PlaybackController",false,loader).getDeclaredField("service");next.setAccessible(true);
@@ -41,11 +53,16 @@ final class PlaybackStateReader {
  boolean playing(Consumer<String> report){
   if(!prepare(report))return false;
   try{
-   Object host=service.get(null);
-   if(host==null)return false;
-   Object activePlayer=player.invoke(host);
-   if(activePlayer==null)return false;
-   boolean playing=Boolean.TRUE.equals(isPlaying.invoke(activePlayer));
+   boolean playing;
+   if(publicIsPlaying!=null){
+    playing=Boolean.TRUE.equals(publicIsPlaying.invoke(WorkshopApi.playback()));
+   }else{
+    Object host=service.get(null);
+    if(host==null)return false;
+    Object activePlayer=player.invoke(host);
+    if(activePlayer==null)return false;
+    playing=Boolean.TRUE.equals(isPlaying.invoke(activePlayer));
+   }
    if(readFailed){readFailed=false;report.accept("ROTATION_STATE_RECOVERED stage=read");}
    return playing;
   }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){

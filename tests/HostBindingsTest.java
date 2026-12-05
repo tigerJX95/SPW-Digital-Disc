@@ -88,10 +88,18 @@ public class HostBindingsTest {
   check(ProvidableCompositionLocal.class.isAssignableFrom(bindings.local.getReturnType()),"sheet local signature");
   check(bindings.sheetLocal()!=null&&bindings.sheetLocal()==bindings.sheetLocal(),"actual host composition-local getter returns its stable singleton");
   profile.verifyPlayback(loader);
+  ComposeHostBindings.verify();
+  if(!profile.playback().isEmpty()){
   Class<?> service=Class.forName("com.xuncorp.voxzen.service.PlaybackService",false,loader);
   var getter=service.getMethod("getPlayer");
   check(getter.getDeclaringClass().getName().equals(profile.playback().get(1).name()),"getPlayer resolves the release-specific base class");
   check(getter.getReturnType().getMethod("ՠ").getReturnType()==boolean.class,"playing getter ABI");
+  }else{
+   var coverStatus=new HostCoverStatus(new CoverAvailability(),()->null);
+   var path=HostCoverStatus.class.getDeclaredField("path");path.setAccessible(true);
+   var media=new com.xuncorp.pisces.PiscesMediaItem("track-id","title","artist","album","album-artist","local-file-path");
+   check(((Method)path.get(coverStatus)).invoke(media).equals("local-file-path"),"cover lookup uses the media path, not its remote ID");
+  }
   var playback=new PlaybackStateReader();
   check(playback.prepare(warning->{throw new AssertionError(warning);}),"read-only playback binding can be prepared before the first rotation");
   check(playback.prepare(warning->{throw new AssertionError(warning);}),"existing playback binding needs no repeated lookup");

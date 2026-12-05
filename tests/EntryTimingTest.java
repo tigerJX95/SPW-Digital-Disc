@@ -171,10 +171,13 @@ final class EntryTimingTest {
     var motion=(DiscTransition)field(frame,"motion").get(frame);
     var timer=type.getDeclaredMethod("advanceFromTimer",long.class);timer.setAccessible(true);
     var drive=type.getDeclaredMethod("driveEntryFrames",Object.class,Continuation.class);drive.setAccessible(true);
+    var drawn=field(frame,"drawnEntryPose");
+    @SuppressWarnings("unchecked") var published=(androidx.compose.runtime.MutableState<DiscTransition.Pose>)field(frame,"pose").get(frame);
     long now=System.nanoTime();
-    motion.enter();motion.ready(now-ms(250));
+    motion.enter();published.setValue(motion.pose());drawn.set(frame,motion.pose());motion.ready(now-ms(250));
     timer.invoke(frame,now);
-    if(motion.phase()!=OPENING||motion.pose().exposed()==0)throw new AssertionError("timer starts without the first host callback");
+    if(motion.phase()!=COVER||motion.pose().scale()<=DiscTransition.COVER_START_SCALE||motion.pose().exposed()!=0)
+     throw new AssertionError("timer begins at the cover pose without skipping ahead when the first host callback is late");
     var clock=new BroadcastFrameClock();
     var request=(androidx.compose.runtime.MutableState<?>)field(frame,"entryFrameRequest").get(frame);
     var oldClock=new BroadcastFrameClock();
@@ -188,7 +191,7 @@ final class EntryTimingTest {
     field(frame,"suppressionApplied").setBoolean(frame,true);
     ready.setValue(true);
     now=System.nanoTime();
-    motion.ready(now-ms(250));
+    drawn.set(frame,motion.pose());motion.ready(now-ms(250));
     timer.invoke(frame,now);
     var nextRequest=request.getValue();
     if(nextRequest==null||nextRequest==firstRequest)throw new AssertionError("reopened sheet requires its own clock");
@@ -205,8 +208,9 @@ final class EntryTimingTest {
     var pose=motion.pose();
     timer.invoke(frame,last+ms(100));
     if(!motion.pose().equals(pose))throw new AssertionError("timer cannot advance a native-owned animation");
+    drawn.set(frame,pose);
     timer.invoke(frame,last+ms(510));
-    if(field(frame,"entryClockOwner").get(frame)!=null||motion.pose().exposed()<=pose.exposed())
+    if(field(frame,"entryClockOwner").get(frame)!=null||motion.pose().scale()<=pose.scale())
      throw new AssertionError("a stalled host clock must yield to the timer");
     clock.sendFrame(System.nanoTime());
     if(clock.getHasAwaiters())throw new AssertionError("timed-out effect must stop");

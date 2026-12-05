@@ -84,16 +84,24 @@ public class HostLifecycleTest {
    throw new AssertionError(m);
   });
   var playback=Proxy.newProxyInstance(loader,new Class[]{WorkshopApi.Playback.class},(p,m,a)->null);
+  var warnings=new ArrayList<String>();
+  var ui=Proxy.newProxyInstance(loader,new Class[]{WorkshopApi.Ui.class},(p,m,a)->{
+   if(m.getName().equals("toast")){warnings.add((String)a[0]);return null;}
+   throw new AssertionError(m);
+  });
   var previous=WorkshopApi.Companion.instance;
   var plugin=new CdPageProbePlugin(new PluginContext("test","test",dir.toString(),HostCompatibility.current().version(),Channel.MS));
   try{
    WorkshopApi.Companion.setInstance((WorkshopApi)Proxy.newProxyInstance(loader,new Class[]{WorkshopApi.class},(p,m,a)->switch(m.getName()){
-    case "getManager" -> manager;case "getHookRegistrar" -> registrar;case "getPlayback" -> playback;default -> throw new AssertionError(m);
+    case "getManager" -> manager;case "getHookRegistrar" -> registrar;case "getPlayback" -> playback;case "getUi" -> ui;default -> throw new AssertionError(m);
    }));
    SwingUtilities.invokeAndWait(()->{
-    try{plugin.start();throw new AssertionError("painter registration should fail");}
-    catch(IllegalStateException expected){check(expected.getMessage().contains("painter-hook"),"correct rollback stage");}
+    plugin.start();plugin.start();
     check(events.equals(List.of("+artwork","+cover","-cover","-artwork")),"reverse rollback after two successful registrations");
+    check(managers.size()==1&&managers.getFirst().listeners.size()==1&&warnings.size()==1,
+       "failed display leaves one live settings manager and one warning");
+    plugin.stop();
+    check(managers.getFirst().listeners.isEmpty(),"degraded stop removes the settings listener");
     events.clear();registrar.rejectPainter=false;
     try{plugin.start();plugin.start();}finally{plugin.stop();plugin.stop();}
     check(events.equals(List.of("+artwork","+cover","+painter","-painter","-cover","-artwork")),"one registration per hook on retry");

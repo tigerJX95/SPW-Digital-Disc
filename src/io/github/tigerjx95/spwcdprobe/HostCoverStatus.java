@@ -2,7 +2,6 @@ package io.github.tigerjx95.spwcdprobe;
 import com.xuncorp.spw.workshop.api.WorkshopApi;
 import com.xuncorp.spw.workshop.api.hook.*;
 import java.lang.reflect.*;
-import java.security.MessageDigest;
 import java.util.*;
 import java.util.function.Supplier;
 import net.bytebuddy.jar.asm.*;
@@ -17,11 +16,7 @@ final class HostCoverStatus {
  HostCoverStatus(CoverAvailability state,Supplier<String> current)throws Exception{
   this.state=state;this.current=current;
   ClassLoader loader=getClass().getClassLoader();
-  verify(loader,TASK,"2bbbcb1e1c3a0ac53924a7618e23a9861a3e9de65cd658365026d1049d2ccadd");
-  boolean old=HostCompatibility.current().version().equals("1.19.0");
-  verify(loader,"com.xuncorp.voxzen.service.PlaybackService",old?"b2beaca0ace6a8672025bef5b7e335027686d3253f77f999563bf02ffba54b5f":"8a3433c8807fc38556143f7949af55736d038516888dea72893fcd0a5c2d1b9e");
-  verify(loader,"com.xuncorp.voxzen.service.PlaybackService$refreshCurrentCover$1","0ff9fd7de23f99d4b38c89cab20b1d7cb2f86535f562b32cca415571e14d462f");
-  HostCompatibility.current().verifyPlayback(loader);
+  HostCompatibility.current().verifyArtwork(loader);
   Class<?> task=Class.forName(TASK,false,loader);
   media=field(task,"$mediaItem");owner=field(task,"this$0");label=field(task,"label");
   path=resolveArtworkPath(loader,task,media.getType());
@@ -30,24 +25,35 @@ final class HostCoverStatus {
  }
  private static Method resolveArtworkPath(ClassLoader loader,Class<?> task,Class<?> item)throws Exception{
   String itemName=net.bytebuddy.jar.asm.Type.getInternalName(item);
-  var calls=new ArrayList<String>();
+  var calls=new LinkedHashSet<String>();
+  var imagePaths=new LinkedHashSet<String>();
   try(var in=loader.getResourceAsStream(task.getName().replace('.','/')+".class")){
    if(in==null)throw new IllegalStateException("Missing artwork task class");
    new ClassReader(in).accept(new ClassVisitor(Opcodes.ASM9){
     @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions){
      if(!name.equals("invokeSuspend")||!desc.equals("(Ljava/lang/Object;)Ljava/lang/Object;"))return null;
      return new MethodVisitor(Opcodes.ASM9){
+      private String mediaGetter;
       @Override public void visitMethodInsn(int opcode,String owner,String name,String desc,boolean itf){
-       if(opcode==Opcodes.INVOKEVIRTUAL&&!itf&&owner.equals(itemName)&&desc.equals("()Ljava/lang/String;"))
+       if(opcode==Opcodes.INVOKEVIRTUAL&&!itf&&owner.equals(itemName)&&desc.equals("()Ljava/lang/String;")){
         calls.add(name);
+        mediaGetter=name;
+       }else{
+        if(mediaGetter!=null&&opcode==Opcodes.INVOKEVIRTUAL&&owner.equals("com/xuncorp/voxzen/tag/TagParser")
+           &&name.startsWith("readImage-")&&desc.equals("(Ljava/lang/String;II)Ljava/lang/Object;")){
+         imagePaths.add(mediaGetter);
+        }
+        mediaGetter=null;
+       }
       }
      };
     }
    },ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
   }
-  // In the verified artwork task, the only media string getter supplies the image reader's path.
-  if(calls.size()!=1)throw new IllegalStateException("Expected one artwork path call, found "+calls.size());
-  Method method=item.getDeclaredMethod(calls.get(0));
+  // Newer tasks use a separate ID for streams and a file path for the tag reader.
+  var candidates=calls.size()==1?calls:imagePaths;
+  if(candidates.size()!=1)throw new IllegalStateException("Expected one artwork path getter, found "+candidates.size());
+  Method method=item.getDeclaredMethod(candidates.getFirst());
   int flags=method.getModifiers();
   if(!Modifier.isPublic(flags)||Modifier.isStatic(flags)||method.getReturnType()!=String.class)
    throw new IllegalStateException("Invalid artwork path getter signature");
@@ -82,11 +88,6 @@ final class HostCoverStatus {
   try(var reference=cover.acquire()){
    var preview=DiscImage.labelPreview(androidx.compose.ui.graphics.SkiaImageAsset_skikoKt.asSkiaBitmap(reference.getBitmap()));
    return state.available(song)&&Objects.equals(song,current.get())&&bitmap.get(playback)==cover?preview:null;
-  }
- }
- static void verify(ClassLoader loader,String name,String expected)throws Exception{
-  try(var in=loader.getResourceAsStream(name.replace('.','/')+".class")){
-   if(in==null||!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes())).equals(expected))throw new IllegalStateException("Artwork interface fingerprint differs: "+name);
   }
  }
  private static Field field(Class<?> type,String name)throws Exception{Field value=type.getDeclaredField(name);value.setAccessible(true);return value;}

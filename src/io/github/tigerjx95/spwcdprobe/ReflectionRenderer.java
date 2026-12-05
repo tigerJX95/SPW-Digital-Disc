@@ -34,7 +34,7 @@ final class ReflectionRenderer {
  private float layerOpacity=Float.NaN;
  private Brush fade;
  private float fadeTop,fadeBottom;
- ReflectionRenderer(){this(SkiaBackedPaint_skikoKt::Paint);}
+ ReflectionRenderer(){this(ComposeHostBindings::paint);}
  ReflectionRenderer(Supplier<Paint> paints){this.paints=paints;}
  void draw(DrawScope scope,float side,float width,float height,float gap,Content content)throws Exception{
   draw(scope,width,new Band(side,gap,height,.18f),Float.POSITIVE_INFINITY,content);

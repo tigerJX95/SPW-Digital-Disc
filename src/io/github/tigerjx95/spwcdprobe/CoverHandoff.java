@@ -55,15 +55,18 @@ record CoverHandoff(float scale) {
       &&bounds.getRight()<=viewportWidth+1&&bounds.getBottom()<=viewportHeight+1;
  }
 
- // The captured cover may still include a small native scale effect or a
- // different artwork aspect. Reject other placements before ranking nodes.
+ // A track transition can leave the clicked cover temporarily scaled down
+ // and raised. Allow the settled primary slot to grow around that origin,
+ // while excluding the outgoing centered cover and the native reflection.
  static boolean matchesReturnSlot(Rect origin,Rect bounds){
   float originalSide=longestSide(origin);
+  float growth=longestSide(bounds)-originalSide;
   float maxDrift=Math.max(8,Math.min(24,originalSide*.04f));
-  float maxSizeDrift=Math.max(8,Math.min(16,originalSide*.025f));
-  return Math.abs(longestSide(bounds)-originalSide)<=maxSizeDrift
-      &&Math.abs(centerX(origin)-centerX(bounds))<=maxDrift
-      &&Math.abs(centerY(origin)-centerY(bounds))<=maxDrift;
+  float maxShrink=Math.max(8,Math.min(16,originalSide*.025f));
+  float extra=Math.max(0,growth);
+  return growth>=-maxShrink&&growth<=originalSide*.5f
+      &&Math.abs(centerX(origin)-centerX(bounds))<=maxDrift+extra*.25f
+      &&Math.abs(centerY(origin)-centerY(bounds))<=maxDrift+extra;
  }
 
  private static boolean within(Rect original,Rect current,float tolerance){

@@ -7,7 +7,31 @@ public class DiscMotionContinuityTest {
  static DiscTransition entry(boolean page){var m=new DiscTransition();if(page){m.enter();m.ready(T);m.tick(T+240_000_000L);}else{m.trackChanged();m.trackReady(T);}return m;}
  static long start(boolean page){return T+(page?240_000_000L:0);}
  static float exposure(long elapsed){var m=entry(false);m.tick(T+elapsed);return m.pose().exposed();}
+ static void checkVisibleFrames(boolean page){
+  var motion=new DiscTransition();
+  if(page){motion.enter();motion.ready(T);}
+  else{motion.trackChanged();motion.trackReady(T);}
+  long now=T;
+  int missed=0;
+  for(int frame=0;frame<100&&motion.entryAnimating();frame++){
+   var before=motion.pose();
+   if(frame==2||frame==26){
+    now+=400_000_000L;
+    motion.tickEntryFrame(now,false);
+    check(motion.pose().equals(before),"an undrawn frame cannot advance the cover or disc");
+    missed++;
+    now+=250_000_000L;
+   }else now+=16_000_000L;
+   motion.tickEntryFrame(now,true);
+   var after=motion.pose();
+   check(after.exposed()>=before.exposed()&&after.exposed()-before.exposed()<.075f,
+      "a delayed paint resumes from the last position without jumping");
+   if(after.scale()<1)check(after.exposed()==0,"cover enlargement still precedes disc movement");
+  }
+  check(missed==2&&motion.phase()==DiscTransition.Phase.OPEN,"both paths finish after repaint resumes");
+ }
  public static void main(String[] args){
+  checkVisibleFrames(true);checkVisibleFrames(false);
   // Quiet start/end: distance in the first/last 10 ms is much lower than the
   // middle 10 ms. Each endpoint remains exactly bounded and unchanged in time.
   float begin=exposure(10_000_000),middle=exposure(355_000_000)-exposure(345_000_000),end=1-exposure(690_000_000);

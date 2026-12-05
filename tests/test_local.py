@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Offline regression runner. Run after scripts/build.cmd or scripts/build.sh. No CI workflow required."""
+import hashlib
+import json
 import os
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
@@ -40,6 +44,20 @@ for test in tests:
 if first_reveal_only:
     print('PASS: first-reveal preparation gate. Run the native SPW checks before release.')
     sys.exit(0)
+with host.open('rb') as data:
+    host_sha = hashlib.file_digest(data, 'sha256').hexdigest()
+profiles = json.loads((root / 'scripts/host_builds.json').read_text(encoding='utf-8'))
+fixture_version = next(profile['version'] for profile in profiles if profile['host_sha256'] == host_sha)
+with tempfile.TemporaryDirectory(prefix='spw-rejected-host-') as shadow:
+    playback = 'com/xuncorp/voxzen/service/PlaybackController.class'
+    with zipfile.ZipFile(host) as archive:
+        original = archive.read(playback)
+    replacement = Path(shadow) / playback
+    replacement.parent.mkdir(parents=True)
+    replacement.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    subprocess.run([str(java), '-Djava.awt.headless=true', '-Dspw.test.fixtureVersion=' + fixture_version,
+                    '-cp', shadow + os.pathsep + classpath, 'io.github.tigerjx95.spwcdprobe.HostDiagnosticsTest',
+                    '--unverified-host'], check=True)
 live = root / 'build/tests-live'
 live.mkdir(parents=True, exist_ok=True)
 subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
@@ -52,5 +70,5 @@ subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', clas
                 '-d', str(handoff), *map(str, sorted(root.glob('tests/handoff-double/*.java')))], check=True)
 subprocess.run([str(java), '-Djava.awt.headless=true', '-cp', os.pathsep.join(map(str, [handoff, classes, host])),
                 'io.github.tigerjx95.spwcdprobe.ContinuousCoverTest'], check=True)
-print(f'PASS: {len(tests)+2} offline regression programs. OwnedCoverTest requires a matching native Skiko backend and is not run here.')
+print(f'PASS: {len(tests)+3} offline regression programs. OwnedCoverTest requires a matching native Skiko backend and is not run here.')
 print('Offline scope excludes Windows SPW playback and native Skia decode.')

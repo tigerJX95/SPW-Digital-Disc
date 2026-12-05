@@ -1,7 +1,6 @@
 package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.graphics.SkiaBackedCanvas_skikoKt;
-import androidx.compose.ui.graphics.SkiaBackedPath_skikoKt;
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope;
 import androidx.compose.ui.graphics.drawscope.DrawScope;
 import java.util.IdentityHashMap;
@@ -53,13 +52,13 @@ final class DiscSurfaceRaster<C extends Enum<C>> implements AutoCloseable {
 
  static DiscSurfaceRaster<DiscSettings.ReelColor> tape(Consumer<String> report){
   return new DiscSurfaceRaster<>(color->bakeImage(scope->
-      RootRenderer.bakeReelTape(scope,SIZE*.5f,SkiaBackedPath_skikoKt::Path)),
+      RootRenderer.bakeReelTape(scope,SIZE*.5f,ComposeHostBindings::path)),
       report,System::nanoTime,"REEL_TAPE_RASTER");
  }
 
  static DiscSurfaceRaster<DiscSettings.VinylColor> vinyl(Consumer<String> report){
   return new DiscSurfaceRaster<>(color->bakeImage(scope->
-      RootRenderer.bakeVinylSurface(scope,SIZE*.5f,SkiaBackedPath_skikoKt::Path,color)),
+      RootRenderer.bakeVinylSurface(scope,SIZE*.5f,ComposeHostBindings::path,color)),
       report,System::nanoTime,"VINYL_SURFACE_RASTER");
  }
 
@@ -148,7 +147,7 @@ final class DiscSurfaceRaster<C extends Enum<C>> implements AutoCloseable {
  private static Raster bakeReel(DiscSettings.ReelColor color)throws Exception{
   try(var fixed=Surface.Companion.makeRasterN32Premul(SIZE,SIZE);
       var rotating=Surface.Companion.makeRasterN32Premul(SIZE,SIZE)){
-   RootRenderer.bakeSolidReel(rasterScope(fixed),rasterScope(rotating),SIZE*.5f,SkiaBackedPath_skikoKt::Path,color);
+   RootRenderer.bakeSolidReel(rasterScope(fixed),rasterScope(rotating),SIZE*.5f,ComposeHostBindings::path,color);
    var base=new ImageRaster(fixed.makeImageSnapshot(),false);
    try{return new ReelLayers(base,new ImageRaster(rotating.makeImageSnapshot(),true));}
    catch(RuntimeException|LinkageError unavailable){base.close();throw unavailable;}

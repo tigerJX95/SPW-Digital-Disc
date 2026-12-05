@@ -109,7 +109,7 @@ public final class CoverFramingDialog implements AutoCloseable {
       Math.clamp(editor.y,screen.y,screen.y+screen.height-height),width,height);
  }
 
- private static Rectangle usableScreen(GraphicsConfiguration display){
+ static Rectangle usableScreen(GraphicsConfiguration display){
   var screen=display.getBounds();
   var insets=Toolkit.getDefaultToolkit().getScreenInsets(display);
   return new Rectangle(screen.x+insets.left,screen.y+insets.top,

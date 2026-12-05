@@ -3,10 +3,11 @@ package io.github.tigerjx95.spwcdprobe;
 /** UI-thread, monotonic-time choreography. No file loading or host calls in draw. */
 final class DiscTransition {
  static final float COVER_START_SCALE=.94f;
+ private static final long MAX_ENTRY_STEP_NS=25_000_000L;
  enum Phase { IDLE, WAITING, TRACK_WAIT, COVER, OPENING, OPEN, CLOSING, FINISHED }
  record Pose(float exposed,float scale,float centered) {}
  private Phase phase=Phase.IDLE;
- private long started,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
+ private long started,lastEntrySample,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
  private DiscSpeed speed=DiscSpeed.STANDARD;
  void setSpeed(DiscSpeed speed){this.speed=speed;}
  private float exposure,scale=1,closeFrom,centered,closeCentered;
@@ -20,15 +21,16 @@ final class DiscTransition {
  Pose pose(){return new Pose(exposure,scale,centered);}
  boolean closing(){return phase==Phase.CLOSING;}
  boolean finished(){return phase==Phase.FINISHED;}
- boolean pageEntryAnimating(){return pageEntry&&(phase==Phase.COVER||phase==Phase.OPENING);}
+ boolean entryAnimating(){return phase==Phase.COVER||phase==Phase.OPENING;}
+ boolean pageEntryAnimating(){return pageEntry&&entryAnimating();}
  void enter(){reset();phase=Phase.WAITING;coverLeadNs=240_000_000L;scale=COVER_START_SCALE;centered=1;pageEntry=true;}
  void enterFromPlaybackBar(){enter();coverLeadNs=100_000_000L;}
- void ready(long now){if(phase==Phase.WAITING){phase=Phase.COVER;started=now;coverDuration=speed.duration(coverLeadNs);openingDuration=speed.duration(700_000_000L);}}
+ void ready(long now){if(phase==Phase.WAITING){phase=Phase.COVER;started=lastEntrySample=now;coverDuration=speed.duration(coverLeadNs);openingDuration=speed.duration(700_000_000L);}}
  void trackChanged(){
   if(closing()||finished())return;
   phase=Phase.TRACK_WAIT;exposure=0;scale=1;centered=0;pageEntry=false;completion=null;
  }
- void trackReady(long now){if(phase==Phase.TRACK_WAIT){phase=Phase.OPENING;started=now;openingDuration=speed.duration(700_000_000L);}}
+ void trackReady(long now){if(phase==Phase.TRACK_WAIT){phase=Phase.OPENING;started=lastEntrySample=now;openingDuration=speed.duration(700_000_000L);}}
  void reset(){phase=Phase.IDLE;exposure=0;scale=1;centered=0;completion=null;brakeDuration=0;brakeVelocity=0;coverReturnDuration=0;}
  void close(long now,Runnable done){
   close(now,done,true);
@@ -76,7 +78,17 @@ final class DiscTransition {
   returnScale=returnCentered=1;
   phase=Phase.CLOSING;
  }
+ boolean tickEntryFrame(long now,boolean previousPoseDrawn){
+  if(entryAnimating()){
+   long elapsed=Math.max(0,now-lastEntrySample);
+   long visibleStep=previousPoseDrawn?Math.min(elapsed,MAX_ENTRY_STEP_NS):0;
+   // Do not turn a blocked or coalesced frame into extra distance on screen.
+   started+=elapsed-visibleStep;
+  }
+  return tick(now);
+ }
  boolean tick(long now){
+  if(entryAnimating())lastEntrySample=now;
   float old=exposure,oldScale=scale,oldCentered=centered;Phase before=phase;
   if(phase==Phase.COVER){
    float t=unit(now-started,coverDuration);scale=COVER_START_SCALE+.06f*smoother(t);

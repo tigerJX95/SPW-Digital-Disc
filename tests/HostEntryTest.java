@@ -26,7 +26,8 @@ public class HostEntryTest {
  }
  public static void main(String[] args)throws Exception{
   Class<?> clip=androidx.compose.ui.graphics.ClipOp.class;
-  if(!clip.getMethod("access$getDifference$cp").invoke(null).equals(0)||!clip.getMethod("access$getIntersect$cp").invoke(null).equals(1))throw new AssertionError("host clipping operation IDs");
+  var clipName=clip.getMethod("toString-impl",int.class);
+  if(!clipName.invoke(null,0).equals("Difference")||!clipName.invoke(null,1).equals("Intersect"))throw new AssertionError("host clipping operation IDs");
   androidx.compose.ui.graphics.Canvas.class.getMethod("clipPath-mtrdD-E",androidx.compose.ui.graphics.Path.class,int.class);
   androidx.compose.ui.graphics.Path.class.getMethod("addOval",androidx.compose.ui.geometry.Rect.class,androidx.compose.ui.graphics.Path.Direction.class);
   androidx.compose.ui.graphics.SkiaBackedPath_skikoKt.class.getMethod("Path");

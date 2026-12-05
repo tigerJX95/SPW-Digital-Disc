@@ -26,6 +26,26 @@ public class RotationSettingsTest {
   }
   return null;
  }
+ static void checkDialogLayout(java.awt.Dimension preferred){
+  for(double scale:new double[]{1,1.25,1.5,2}){
+   int width=(int)(1440/scale),height=(int)(840/scale)-44;
+   var workArea=new java.awt.Rectangle(-width,44,width,height);
+   var offCenterOwner=new java.awt.Rectangle(-270,180,390,550);
+   var bounds=DiscOrderDialog.settingsBounds(preferred,workArea,offCenterOwner);
+   check(workArea.contains(bounds),"settings stay on the same display at "+scale);
+   check(bounds.width==Math.min(preferred.width,width-20)&&bounds.height==Math.min(preferred.height,height-20),
+       "settings keep their preferred size when it fits at "+scale);
+   check(DiscOrderDialog.settingsBounds(preferred,workArea,new java.awt.Rectangle(50,20,90,90))
+       .equals(DiscOrderDialog.settingsBounds(preferred,workArea,null)),"off-screen owner falls back to monitor center");
+  }
+  var controls=new javax.swing.JPanel();
+  controls.setPreferredSize(preferred);
+  var scroll=DiscOrderDialog.settingsScroll(controls);
+  scroll.setSize(preferred.width-80,preferred.height-80);
+  scroll.doLayout();
+  check(scroll.getHorizontalScrollBar().isVisible()&&scroll.getVerticalScrollBar().isVisible(),
+      "oversized style controls can be reached in both directions");
+ }
  public static void main(String[] args)throws Exception{
   Path file=Files.createTempDirectory("rotation-settings").resolve("config.json");
   var helper=DiscSettingsTest.helper(file);var manager=new DiscSettingsTest.Manager(file,helper);
@@ -109,6 +129,7 @@ public class RotationSettingsTest {
    check(artwork.getParent().isVisible()&&!section.isVisible(),"reel shows its own appearance choices");
    var silver=button(panel,"拉丝银");
    var reelPalette=silver.getParent();
+   checkDialogLayout(panel.getPreferredSize());
    check(reelPalette.isVisible()&&silver.isSelected()&&reelPalette.getComponentCount()==7,
        "solid reel shows six presets and random with silver selected by default");
    var reelLabels=java.util.Arrays.stream(reelPalette.getComponents())
@@ -128,13 +149,7 @@ public class RotationSettingsTest {
    check(saved.get().style()==DiscSettings.Style.REEL_COVER,"reel artwork choice reaches settings");
   });
   var reader=new PlaybackStateReader();
-  var verify=PlaybackStateReader.class.getDeclaredMethod("verifyHost");verify.setAccessible(true);verify.invoke(reader);
-  // Resolve the exact pinned read-only ABI without initializing its native audio engine.
-  var controller=Class.forName("com.xuncorp.voxzen.service.PlaybackController",false,RotationSettingsTest.class.getClassLoader());
-  var field=controller.getDeclaredField("service");check(java.lang.reflect.Modifier.isStatic(field.getModifiers()),"host service static");
-  check(field.getType().getMethod("getPlayer").getReturnType()==com.xuncorp.pisces.PiscesPlayer.class,"player getter ABI");
-  var playerType=field.getType().getMethod("getPlayer").getReturnType();
-  check(PlaybackStateReader.resolvePlaying(playerType).equals(playerType.getMethod("ՠ")),"matches known host isPlaying ABI");
+  check(reader.prepare(warning->{throw new AssertionError(warning);}),"verified playback reader prepares without native audio");
   check(PlaybackStateReader.resolvePlaying(RenamedPlayer.class).getName().equals("renamed"),"accepts renamed abstract getter");
   rejects(AmbiguousPlayer.class);
   rejects(Object.class);

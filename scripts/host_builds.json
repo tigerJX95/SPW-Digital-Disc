@@ -18,5 +18,15 @@
     "screen_sha256": "c2ead3dba98320caeaa3662e961899d28ab9e2a14a2731c5513152e6680ace96",
     "caller_descriptor": "(Landroidx/compose/ui/ݝ;ZLandroidx/compose/ui/च;Landroidx/compose/foundation/layout/ColumnScope;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;",
     "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZLandroidx/compose/ui/च;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V"
+  },
+  {
+    "version": "1.20.0",
+    "host_sha256": "b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac",
+    "surface": "androidx/compose/ui/ງ",
+    "screen": "androidx/compose/ui/ધ",
+    "surface_sha256": "0ccee7d7bbe51a205261a3e4c6ed56ac49cf659d75d9632eda0f9c1f265fd8af",
+    "screen_sha256": "546c575b5170c8bdf8966b84575107bea19c04587d60c9482eb739c02786935d",
+    "caller_descriptor": "(ZZLandroidx/compose/runtime/Composer;II)V",
+    "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V"
   }
 ]
