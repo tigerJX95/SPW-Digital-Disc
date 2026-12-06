@@ -8,7 +8,16 @@ public class PreferenceSchemaTest {
   var parser=Class.forName(TestHost.parser()).getMethod("\u037f",String.class);
   var groups=(List<?>)parser.invoke(null,Files.readString(Path.of("plugin/preference_config.json")));
   check(groups.size()==1,"one native settings group");Object group=groups.get(0);
-  var items=(List<?>)group.getClass().getMethod("ԩ").invoke(group);check(items.size()==9,"exposure slider, two switches, four buttons and two lists");
+  var preferences=(List<?>)group.getClass().getMethod("ԩ").invoke(group);
+  check(preferences.size()==10,"transition selector and the existing settings");
+  var motion=preferences.getFirst();
+  var motionType=motion.getClass();
+  check(motionType.getName().equals(TestHost.model()+"$ԩ"),"motion uses the native list model");
+  check(motionType.getMethod("Ϳ").invoke(motion).equals(DiscSettings.MOTION_STYLE_KEY),"motion setting key");
+  check(motionType.getMethod("Ԫ").invoke(motion).equals(List.of("经典平移","滚动出碟")),"two available motion styles");
+  check(motionType.getMethod("ԫ").invoke(motion).equals(Arrays.stream(DiscMotionStyle.values()).map(Enum::name).toList()),"motion options match runtime values");
+  check(motionType.getMethod("Ԭ").invoke(motion).equals("CLASSIC"),"classic motion is the default");
+  var items=preferences.subList(1,preferences.size());
   Object slider=items.get(0);var type=slider.getClass();check(type.getName().equals(TestHost.model()+"$Ԫ"),"host recognizes actual seekbar model");
   check(type.getMethod("\u037f").invoke(slider).equals(DiscExposure.KEY),"schema and runtime use same key");
   check(type.getMethod("Ԭ").invoke(slider).equals("config.json"),"schema and runtime use same file");
@@ -93,6 +102,6 @@ public class PreferenceSchemaTest {
   check(new CoverWhiteBorders.Bounds(0,20,100,60).displayAspect()>1.6f,"thick border preserves landscape");
   check(CoverWhiteBorders.find(100,100,(x,y)->x<19||x>=81?(y==50?0xff444444:0xffeeeeee):0xff224466)
       .equals(new CoverWhiteBorders.Bounds(19,0,62,100)),"near-white edge tolerates isolated noise");
-  System.out.println("PASS actual SPW preference_config.json parser: seekbar, two switches, four buttons and two lists, matching keys/file, 0-100 bounds/default50 and all switches default off");
+  System.out.println("PASS actual SPW preference schema: both motion styles, speeds, seekbar, switches and buttons");
  }
 }

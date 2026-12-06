@@ -83,6 +83,20 @@ public class TrackEntryGateTest {
       "malformed CUE state has no effect");
   cue.reset();
   check(!cue.changed(discTwo,cueState(discTwo,750)),"reopening the page only binds the current segment");
+  String artistOne=first+":"+encodeArtist("孙燕姿")+":"+encodeArtist("配乐作者");
+  var segment=cue.segment(discOne,first,artistOne);
+  check(segment.startFrame()==0&&"孙燕姿".equals(segment.artist())&&"配乐作者".equals(segment.albumArtist()),
+      "segment provides the two independent artist credits");
+  check(cue.segment(discOne,second,artistOne).artist()==null,"details from the preceding segment cannot follow a seek");
+  String artistTwo=second+":"+encodeArtist("梁靜茹")+":";
+  var sought=cue.segment(discOne,second,artistTwo);
+  check("梁靜茹".equals(sought.artist())&&sought.albumArtist()==null,"late artist data updates the existing frame");
+  check(cue.segment(discTwo,second,artistTwo)==null,"another physical file cannot use the CUE credits");
+  check(cue.segment(discOne,first,first+":%:").artist()==null,"malformed artist data leaves the segment usable");
+ }
+
+ private static String encodeArtist(String text){
+  return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
  }
 
  private static String cueState(String audio,long frame)throws Exception{

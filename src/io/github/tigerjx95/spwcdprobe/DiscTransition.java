@@ -3,35 +3,48 @@ package io.github.tigerjx95.spwcdprobe;
 /** UI-thread, monotonic-time choreography. No file loading or host calls in draw. */
 final class DiscTransition {
  static final float COVER_START_SCALE=.94f;
- private static final long MAX_ENTRY_STEP_NS=25_000_000L;
+ private static final long MAX_DRAW_STEP_NS=25_000_000L;
+ private static final long RETURN_DRAW_TIMEOUT_NS=120_000_000L;
  enum Phase { IDLE, WAITING, TRACK_WAIT, COVER, OPENING, OPEN, CLOSING, FINISHED }
  record Pose(float exposed,float scale,float centered) {}
  private Phase phase=Phase.IDLE;
  private long started,lastEntrySample,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
  private DiscSpeed speed=DiscSpeed.STANDARD;
+ private DiscMotionStyle style=DiscMotionStyle.CLASSIC;
+ private boolean fromBar;
  void setSpeed(DiscSpeed speed){this.speed=speed;}
  private float exposure,scale=1,closeFrom,centered,closeCentered;
  private float brakeFrom,brakeCentered;
  private double brakeVelocity;
  private boolean pageEntry;
- private long coverLeadNs;
+ private long finishNotBefore;
+ private long lastReturnSample,lastReturnPaint;
+ private boolean holdingReturn;
  private float returnScale,returnCentered;
  private Runnable completion;
  Phase phase(){return phase;}
  Pose pose(){return new Pose(exposure,scale,centered);}
+ DiscMotionStyle style(){return style;}
+ void setStyle(DiscMotionStyle style){this.style=style;}
  boolean closing(){return phase==Phase.CLOSING;}
  boolean finished(){return phase==Phase.FINISHED;}
  boolean entryAnimating(){return phase==Phase.COVER||phase==Phase.OPENING;}
  boolean pageEntryAnimating(){return pageEntry&&entryAnimating();}
- void enter(){reset();phase=Phase.WAITING;coverLeadNs=240_000_000L;scale=COVER_START_SCALE;centered=1;pageEntry=true;}
- void enterFromPlaybackBar(){enter();coverLeadNs=100_000_000L;}
- void ready(long now){if(phase==Phase.WAITING){phase=Phase.COVER;started=lastEntrySample=now;coverDuration=speed.duration(coverLeadNs);openingDuration=speed.duration(700_000_000L);}}
+ void enter(){reset();phase=Phase.WAITING;fromBar=false;scale=COVER_START_SCALE;centered=1;pageEntry=true;}
+ void enterFromPlaybackBar(){enter();fromBar=true;}
+ void ready(long now){if(phase==Phase.WAITING)beginEntry(now);}
  void trackChanged(){
   if(closing()||finished())return;
   phase=Phase.TRACK_WAIT;exposure=0;scale=1;centered=0;pageEntry=false;completion=null;
  }
- void trackReady(long now){if(phase==Phase.TRACK_WAIT){phase=Phase.OPENING;started=lastEntrySample=now;openingDuration=speed.duration(700_000_000L);}}
- void reset(){phase=Phase.IDLE;exposure=0;scale=1;centered=0;completion=null;brakeDuration=0;brakeVelocity=0;coverReturnDuration=0;}
+ void trackReady(long now){if(phase==Phase.TRACK_WAIT)beginEntry(now);}
+ private void beginEntry(long now){
+  started=lastEntrySample=now;
+  coverDuration=pageEntry?speed.duration(fromBar?100_000_000L:240_000_000L):0;
+  openingDuration=speed.duration(700_000_000L);
+  phase=coverDuration>0?Phase.COVER:Phase.OPENING;
+ }
+ void reset(){phase=Phase.IDLE;exposure=0;scale=1;centered=0;completion=null;brakeDuration=0;brakeVelocity=0;coverReturnDuration=0;holdingReturn=false;}
  void close(long now,Runnable done){
   close(now,done,true);
  }
@@ -39,15 +52,23 @@ final class DiscTransition {
   close(now,done,visibleDisc,false);
  }
  void close(long now,Runnable done,boolean visibleDisc,boolean returnToOrigin){
+  close(now,done,visibleDisc,returnToOrigin,0);
+ }
+ void close(long now,Runnable done,boolean visibleDisc,boolean returnToOrigin,long minimumDuration){
   if(phase==Phase.CLOSING||phase==Phase.FINISHED)return;
   tick(now);
+  completion=done;finishNotBefore=now+minimumDuration;holdingReturn=false;
+  lastReturnSample=lastReturnPaint=now;
   if((!visibleDisc&&!returnToOrigin)||phase==Phase.IDLE||phase==Phase.WAITING
       ||(phase==Phase.TRACK_WAIT&&!returnToOrigin)){
-   phase=Phase.FINISHED;exposure=0;scale=1;done.run();return;
+   exposure=0;
+   if(minimumDuration==0){
+    phase=Phase.FINISHED;scale=1;completion=null;done.run();
+   }else finishWhenReady(now);
+   return;
   }
-  completion=done;
   if(!visibleDisc||exposure==0){
-   if(scale<=COVER_START_SCALE||(!returnToOrigin&&!pageEntry)){finish();return;}
+   if(scale<=COVER_START_SCALE||(!returnToOrigin&&!pageEntry)){finishWhenReady(now);return;}
    exposure=0;returnScale=scale;returnCentered=centered;
    started=now;
    brakeDuration=duration=coverOverlap=0;
@@ -70,7 +91,7 @@ final class DiscTransition {
   closeCentered=pageEntry?Math.max(0,brakeCentered-(closeFrom-brakeFrom)):brakeCentered;
   started=now;duration=(long)(speed.duration(650_000_000L)*Math.sqrt(closeFrom));
   // With no exposed pixels there is no return motion to wait for.
-  if(closeFrom==0){finish();return;}
+  if(closeFrom==0){finishWhenReady(now);return;}
   // Start moving the cover while the last sliver of the disc is retracting.
   coverReturnDuration=returnToOrigin?Math.min(speed.duration(160_000_000L),duration/3):0;
   duration-=coverReturnDuration;
@@ -81,9 +102,24 @@ final class DiscTransition {
  boolean tickEntryFrame(long now,boolean previousPoseDrawn){
   if(entryAnimating()){
    long elapsed=Math.max(0,now-lastEntrySample);
-   long visibleStep=previousPoseDrawn?Math.min(elapsed,MAX_ENTRY_STEP_NS):0;
+   long visibleStep=previousPoseDrawn?Math.min(elapsed,MAX_DRAW_STEP_NS):0;
    // Do not turn a blocked or coalesced frame into extra distance on screen.
    started+=elapsed-visibleStep;
+  }
+  return tick(now);
+ }
+ boolean tickRollingReturnFrame(long now,boolean canvasVisible,boolean previousPoseDrawn){
+  if(closing()&&!holdingReturn){
+   long elapsed=Math.max(0,now-lastReturnSample);
+   if(previousPoseDrawn)lastReturnPaint=now;
+   if(canvasVisible){
+    // Rotation and translation use the same visible-time sample. Keep a bounded
+    // timer fallback if an attached Canvas stops acknowledging its redraws.
+    boolean canAdvance=previousPoseDrawn||now-lastReturnPaint>=RETURN_DRAW_TIMEOUT_NS;
+    long visibleStep=canAdvance?Math.min(elapsed,MAX_DRAW_STEP_NS):0;
+    started+=elapsed-visibleStep;
+   }
+   lastReturnSample=now;
   }
   return tick(now);
  }
@@ -91,13 +127,17 @@ final class DiscTransition {
   if(entryAnimating())lastEntrySample=now;
   float old=exposure,oldScale=scale,oldCentered=centered;Phase before=phase;
   if(phase==Phase.COVER){
-   float t=unit(now-started,coverDuration);scale=COVER_START_SCALE+.06f*smoother(t);
-   if(t>=1){phase=Phase.OPENING;started+=coverDuration;}
+   long elapsed=now-started;
+   float t=unit(elapsed,coverDuration);
+   scale=COVER_START_SCALE+.06f*smoother(t);
+   if(elapsed>=coverDuration){phase=Phase.OPENING;started+=coverDuration;}
   }
   if(phase==Phase.OPENING){
    // Quintic easing keeps velocity and acceleration quiet at both endpoints.
    float t=unit(now-started,openingDuration);exposure=smoother(t);scale=1;centered=pageEntry?1-exposure:0;
    if(t>=1){phase=Phase.OPEN;exposure=1;}
+  }else if(phase==Phase.CLOSING&&holdingReturn){
+   finishWhenReady(now);
   }else if(phase==Phase.CLOSING){
    long elapsed=now-started;
    long discEnd=brakeDuration+duration;
@@ -110,17 +150,21 @@ final class DiscTransition {
     exposure=closeFrom*(1-eased);
     centered=duration==0?returnCentered:closeCentered+(1-closeCentered)*eased;
     if(coverReturnDuration==0){
-     if(t>=1)finish();
+     if(t>=1)finishWhenReady(now);
     }else{
      float cover=unit(elapsed-discEnd+coverOverlap,coverReturnDuration+coverOverlap);
      float shrink=smoother(cover);
      scale=returnScale+(COVER_START_SCALE-returnScale)*shrink;
      if(duration==0)centered=returnCentered+(1-returnCentered)*shrink;
-     if(cover>=1){scale=COVER_START_SCALE;finish();}
+     if(cover>=1){scale=COVER_START_SCALE;finishWhenReady(now);}
     }
    }
   }
   return old!=exposure||oldScale!=scale||oldCentered!=centered||before!=phase;
+ }
+ private void finishWhenReady(long now){
+  if(now>=finishNotBefore)finish();
+  else{holdingReturn=true;phase=Phase.CLOSING;}
  }
  private void finish(){
   exposure=0;centered=1;phase=Phase.FINISHED;
@@ -131,7 +175,7 @@ final class DiscTransition {
  // displacement is below a physical pixel. Normal tick() timing stays exact;
  // callers without measured geometry retain the full animation duration.
  boolean finishSubpixelReturn(long now,float travelPixels){
-  if(phase!=Phase.CLOSING||coverReturnDuration>0||now-started<=brakeDuration||!Float.isFinite(travelPixels)||travelPixels<=0)return false;
+  if(phase!=Phase.CLOSING||holdingReturn||now<finishNotBefore||coverReturnDuration>0||now-started<=brakeDuration||!Float.isFinite(travelPixels)||travelPixels<=0)return false;
   float remaining=Math.max(exposure,1-centered)*travelPixels;
   if(remaining>.75f)return false;
   finish();return true;

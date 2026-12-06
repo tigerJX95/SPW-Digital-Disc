@@ -122,7 +122,8 @@ public class RootRasterTest {
       var unbox=androidx.compose.ui.graphics.Color.class.getMethod("unbox-impl");
       var colors=gradientColors(brush);int first=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(0))),last=(Integer)toArgb.invoke(null,unbox.invoke(colors.get(1)));
       var composite=graphics.getComposite();var paint=graphics.getPaint();graphics.setComposite(java.awt.AlphaComposite.DstIn);
-      graphics.setPaint(new java.awt.GradientPaint(0,RootRenderer.y(start),new Color(first,true),0,RootRenderer.y(end),new Color(last,true)));
+      graphics.setPaint(new java.awt.GradientPaint(RootRenderer.x(start),RootRenderer.y(start),new Color(first,true),
+          RootRenderer.x(end),RootRenderer.y(end),new Color(last,true)));
       long pos=(Long)a[1],size=(Long)a[2];graphics.fill(new Rectangle2D.Float(RootRenderer.x(pos),RootRenderer.y(pos),RootRenderer.x(size),RootRenderer.y(size)));
       graphics.setComposite(composite);graphics.setPaint(paint);return null;
      }

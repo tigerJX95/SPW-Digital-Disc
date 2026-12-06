@@ -11,7 +11,7 @@ public class HighResolutionArtworkTest {
    g.setColor(new Color(0xffba375d,true));g.fillRect(0,0,size,size);
    if(alpha){g.setComposite(AlphaComposite.Src);g.setColor(new Color(0x8065b9d7,true));g.fillRect(size/4,size/4,size/2,size/2);g.setComposite(AlphaComposite.Clear);g.fillOval(size/2-size/16,size/2-size/16,size/8,size/8);}g.dispose();
    byte[] bytes=DiscArtworkTest.bytes(image,alpha?"png":"jpg");image.flush();
-   int[] dimensions=LocalDiscService.dimensions(bytes);check(dimensions[0]==size&&dimensions[1]==size,"input dimensions");
+   int[] dimensions=DiscArtwork.dimensions(bytes);check(dimensions[0]==size&&dimensions[1]==size,"input dimensions");
    var prepared=artwork.prepare(bytes,size,size);int side=prepared.getWidth();check(side==Math.min(size,2048),"cache bound");
    check(prepared.getRGB(0,0)==0,"transparent outside");
    if(alpha){check(prepared.getRGB(side/2,side/2)==0,"center hole");check((prepared.getRGB(side/3,side/3)>>>24)==128,"partial alpha");}

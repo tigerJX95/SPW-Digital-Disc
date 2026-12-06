@@ -44,7 +44,7 @@ public class OpenRotationTest {
   var ctor=frameType.getDeclaredConstructors()[0];ctor.setAccessible(true);
   Object frame=ctor.newInstance(plugin);
   var settings=new DiscSettings.Values(100,false,true,new DiscSettings.Appearance(style,DiscSettings.VinylColor.BLUE),
-      DiscSpeed.STANDARD,DiscSpeed.STANDARD,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of());
+      DiscSpeed.STANDARD,DiscSpeed.STANDARD,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC);
   ((MutableState<DiscSettings.Values>)field(pluginType,"displaySettings").get(plugin)).setValue(settings);
   ((MutableState<Boolean>)field(pluginType,"enabled").get(plugin)).setValue(true);
   field(pluginType,"running").setBoolean(plugin,true);

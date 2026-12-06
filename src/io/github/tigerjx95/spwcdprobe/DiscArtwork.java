@@ -7,6 +7,7 @@ import java.awt.image.DataBuffer;
 import java.awt.image.DataBufferInt;
 import java.awt.image.DataBufferByte;
 import java.io.*;
+import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.ImageInputStreamImpl;
 
@@ -96,24 +97,50 @@ final class DiscArtwork {
   private static int scale(int channel,int coverage){return (channel*coverage+127)/255;}
  }
 
+ static final int MAX_BYTES=32*1024*1024,MAX_DIMENSION=8192;
+ static final long MAX_PIXELS=16L*1024*1024;
+ static boolean allowedDimensions(int width,int height){
+  return width>0&&height>0&&width<=MAX_DIMENSION&&height<=MAX_DIMENSION&&(long)width*height<=MAX_PIXELS;
+ }
+ static int[] dimensions(byte[] bytes)throws IOException{
+  byte[] signature={(byte)137,80,78,71,13,10,26,10};
+  if(bytes.length>MAX_BYTES||bytes.length<24)throw new IOException("image size limit");
+  boolean png=true;for(int i=0;i<signature.length;i++)if(bytes[i]!=signature[i])png=false;
+  boolean jpeg=(bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255;
+  if(!png&&!jpeg)throw new IOException("not PNG or JPEG");
+  try(var stream=new ArtworkInput(bytes)){
+   var readers=ImageIO.getImageReaders(stream);if(!readers.hasNext())throw new IOException("unsupported PNG/JPEG");
+   var reader=readers.next();
+   try{
+    reader.setInput(stream,true,true);int width=reader.getWidth(0),height=reader.getHeight(0);
+    if(!allowedDimensions(width,height))throw new IOException("image dimensions limit");
+    return new int[]{width,height};
+   }finally{reader.dispose();}
+  }
+ }
  static byte[] readImageBytes(InputStream stream,long size)throws IOException{
   return readImageBytes(stream,size,()->false);
  }
- static byte[] readImageBytes(InputStream stream,long size,java.util.function.BooleanSupplier cancelled)throws IOException{
-  if(size<=0||size>LocalDiscService.MAX_BYTES)throw new IOException("image size limit");
+ static byte[] readImageBytes(InputStream stream,long size,BooleanSupplier cancelled)throws IOException{
+  if(size<=0||size>MAX_BYTES)throw new IOException("image size limit");
+  checkCancelled(cancelled);
   byte[] bytes=new byte[(int)size];
   int offset=0;
   while(offset<bytes.length){
-   if(cancelled.getAsBoolean())throw new InterruptedIOException("superseded artwork read");
+   checkCancelled(cancelled);
    int count=stream.read(bytes,offset,Math.min(64*1024,bytes.length-offset));
    if(count<0)throw new EOFException("image changed while reading");
    offset+=count;
   }
-  if(cancelled.getAsBoolean())throw new InterruptedIOException("superseded artwork read");
+  checkCancelled(cancelled);
   if(stream.read()!=-1)
    throw new IOException("image changed while reading");
   return bytes;
  }
+ static void checkCancelled(BooleanSupplier cancelled)throws InterruptedIOException{
+  if(cancelled.getAsBoolean())throw new InterruptedIOException("superseded artwork read");
+ }
+
  // Budget the reader's actual destination raster before it is allocated.
  private static BufferedImage readForDisplay(byte[] bytes,int width,int height)throws IOException{
   try(var stream=new ArtworkInput(bytes)){
@@ -141,14 +168,18 @@ final class DiscArtwork {
  // ImageIO can seek through the bounded byte array without retaining a second encoded copy.
  static final class ArtworkInput extends ImageInputStreamImpl {
   private final byte[] bytes;
-  ArtworkInput(byte[] bytes){this.bytes=bytes;}
+  private final BooleanSupplier cancelled;
+  ArtworkInput(byte[] bytes){this(bytes,()->false);}
+  ArtworkInput(byte[] bytes,BooleanSupplier cancelled){this.bytes=bytes;this.cancelled=cancelled;}
   @Override public int read()throws IOException{
    checkClosed();
+   checkCancelled(cancelled);
    bitOffset=0;
    return streamPos<bytes.length?Byte.toUnsignedInt(bytes[(int)streamPos++]):-1;
   }
   @Override public int read(byte[] target,int offset,int length)throws IOException{
    checkClosed();
+   checkCancelled(cancelled);
    java.util.Objects.checkFromIndexSize(offset,length,target.length);
    bitOffset=0;
    if(length==0)return 0;

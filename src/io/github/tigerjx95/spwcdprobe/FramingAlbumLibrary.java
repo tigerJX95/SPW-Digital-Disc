@@ -25,6 +25,9 @@ import static io.github.tigerjx95.spwcdprobe.DiscSettings.AlbumKey;
 final class FramingAlbumLibrary {
  private static final int TRACK_LIMIT=4;
  private static final Pattern DISC_FOLDER=Pattern.compile("(?:cd|disc|disk)[ _.-]*[0-9]+",Pattern.CASE_INSENSITIVE);
+ static boolean isDiscFolder(Path dir){
+  return dir.getFileName()!=null&&DISC_FOLDER.matcher(dir.getFileName().toString()).matches();
+ }
  private static final List<String> COVER_STEMS=List.of("cover","folder","front","album");
  private static final List<String> COVER_EXTENSIONS=List.of(".jpg",".jpeg",".png",".webp");
 
@@ -113,7 +116,7 @@ final class FramingAlbumLibrary {
  private static BufferedImage directoryCover(Entry album,int size){
   var directories=new LinkedHashMap<Path,Set<String>>();
   for(var track:album.trackPaths()){
-   var audio=LocalDiscService.audioPath(track);
+   var audio=AlbumArtworkDirectory.audioPath(track);
    if(audio==null||!Files.isRegularFile(audio,NOFOLLOW_LINKS))continue;
    var stems=directories.computeIfAbsent(audio.getParent(),ignored->new LinkedHashSet<>());
    var name=audio.getFileName().toString();
@@ -124,7 +127,7 @@ final class FramingAlbumLibrary {
   var parents=new LinkedHashMap<Path,Set<String>>();
   for(var entry:directories.entrySet()){
    var dir=entry.getKey();
-   if(dir.getParent()!=null&&DISC_FOLDER.matcher(dir.getFileName().toString()).matches())
+   if(dir.getParent()!=null&&isDiscFolder(dir))
     parents.computeIfAbsent(dir.getParent(),ignored->new LinkedHashSet<>()).addAll(entry.getValue());
   }
   for(var entry:directories.entrySet()){
@@ -154,7 +157,7 @@ final class FramingAlbumLibrary {
   var coverNames=new LinkedHashSet<String>();
   for(var stem:stems)for(var extension:COVER_EXTENSIONS)coverNames.add(stem+extension);
   coverNames.removeAll(LocalDiscService.DEFAULT_NAMES);
-  try(var directory=LocalDiscService.AlbumDirectory.open(path)){
+  try(var directory=AlbumArtworkDirectory.open(path)){
    var candidates=new HashMap<String,List<Path>>();
    for(var file:directory.stream()){
     var name=file.getFileName();
@@ -184,7 +187,7 @@ final class FramingAlbumLibrary {
  }
 
  static BufferedImage decode(byte[] bytes,int maxSize){
-  if(bytes==null||bytes.length==0||bytes.length>LocalDiscService.MAX_BYTES||maxSize<1)return null;
+  if(bytes==null||bytes.length==0||bytes.length>DiscArtwork.MAX_BYTES||maxSize<1)return null;
   try(var input=new DiscArtwork.ArtworkInput(bytes)){
    var readers=ImageIO.getImageReaders(input);
    if(readers.hasNext()){
@@ -192,14 +195,14 @@ final class FramingAlbumLibrary {
     try{
      reader.setInput(input,true,true);
      int width=reader.getWidth(0),height=reader.getHeight(0);
-     if(!LocalDiscService.allowedDimensions(width,height))return null;
+     if(!DiscArtwork.allowedDimensions(width,height))return null;
      var preview=readPreview(reader,width,height,maxSize);
      if(preview!=null)return preview;
     }finally{reader.dispose();}
    }
   }catch(IOException|RuntimeException unavailable){/* Try the host's image codec. */}
   try(var encoded=Image.Companion.makeFromEncoded(bytes)){
-   if(encoded==null||!LocalDiscService.allowedDimensions(encoded.getWidth(),encoded.getHeight()))return null;
+   if(encoded==null||!DiscArtwork.allowedDimensions(encoded.getWidth(),encoded.getHeight()))return null;
    return DiscImage.labelPreview(encoded,maxSize);
   }catch(RuntimeException|LinkageError invalid){return null;}
  }

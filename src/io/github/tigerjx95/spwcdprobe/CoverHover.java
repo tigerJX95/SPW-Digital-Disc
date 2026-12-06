@@ -11,18 +11,9 @@ final class CoverHover {
    // The primary cover uses centered X/Y rotation, up to six degrees on
    // each axis. Limit displacement on the enlarged sleeve to its native size.
    double radians=Math.toRadians(6)*Math.min(1f,nativeScale);
-   double pitch=-y*radians,yaw=x*radians;
-   float sx=(float)Math.sin(pitch),cx=(float)Math.cos(pitch);
-   float sy=(float)Math.sin(yaw),cy=(float)Math.cos(yaw);
    // The primary-page recording at full hover gives a depth gradient
    // of about .08 per cover width at six degrees (0.78 * sin(6 deg)).
-   float inverseDistance=.78f/Math.max(width,height);
-   matrix[0]=cy;
-   matrix[1]=sx*sy;
-   matrix[5]=cx;
-   matrix[3]=cx*sy*inverseDistance;
-   matrix[7]=-sx*inverseDistance;
-   matrix[10]=matrix[15]=1f;
+   PlanarPerspective.write(matrix,-y*radians,x*radians,.78f/Math.max(width,height));
   }
  }
  private float left,top,width,height;

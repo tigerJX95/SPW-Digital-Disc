@@ -66,15 +66,17 @@ public class ContinuousCoverTest {
    String song="album/"+i+".flac";
    String outgoing="album/"+(i-1)+".flac";
    var settled=(CdPageProbePlugin.DrawCover)drawCover.invoke(frame,outgoing,outgoing,1f);
-   check(settled.cover()==pixels&&settled.exposed()==1f,"matching playback keeps cover and CD");
+   check(settled.cover()==pixels&&settled.exposed()==1f&&!settled.outgoing(),"matching playback keeps cover and CD");
    var racing=(CdPageProbePlugin.DrawCover)drawCover.invoke(frame,outgoing,song,1f);
-   check(racing!=null&&racing.painter()==painter&&racing.cover()==pixels&&racing.exposed()==0f,
-         "playback advanced after native suppression: still paint cover with no outgoing CD");
+   check(racing!=null&&racing.painter()==painter&&racing.cover()==pixels&&racing.exposed()==0f&&racing.outgoing(),
+         "playback advanced after native suppression: reuse the outgoing cover and its decoration, hide its CD");
+   if(i==1)verifyDecorationHandoff(racing);
    var unavailable=(CdPageProbePlugin.DrawCover)drawCover.invoke(frame,outgoing,null,1f);
    check(unavailable.cover()==pixels&&unavailable.exposed()==0f,"unavailable playback retains cover with no CD");
    observe.invoke(frame,song,null); // First, the host still exposes the outgoing painter.
    var waiting=(CdPageProbePlugin.DrawCover)drawCover.invoke(frame,song,song,1f);
-   check(waiting.cover()==pixels&&waiting.exposed()==0f,"pending cover cannot show a disc");
+   check(waiting.cover()==pixels&&waiting.exposed()==0f&&!waiting.outgoing(),
+         "after observing playback, the pending cover uses the current track's signature policy");
    check(field(type,"ownedCover").get(frame)==null,"old cover no longer qualifies as current");
    check(field(type,"pendingCover").get(frame)==pixels&&pixels.closes==0,"already displayed pixels stay alive");
    check(pass.getValue()==pixels&&(Boolean)suppress.invoke(frame),"native suppression never drops during observer-before-draw gap");
@@ -115,6 +117,25 @@ public class ContinuousCoverTest {
   observe.invoke(frame,(String)null,null);check(pixels.closes==1&&pass.getValue()==null,"no current media releases waiting pixels");
   DiscImage last=new DiscImage();field(type,"pendingCover").set(frame,last);
   restore.invoke(frame);check(last.closes==1&&field(type,"pendingCover").get(frame)==null&&pass.getValue()==null,"page exit releases retained image and restores native layer");
+  var old=new DiscImage();
+  old.failOnClose=true;
+  var waiting=new DiscImage();
+  var next=new DiscImage();
+  var nextPainter=new HostCoverBridge.Decoded(next);
+  field(type,"ownedCover").set(frame,old);field(type,"pendingCover").set(frame,waiting);
+  check(resolve.invoke(frame,nextPainter)==nextPainter&&old.closes==1&&waiting.closes==1,
+      "failed disposal never blocks publication or disposal of the waiting artwork");
+  check(field(type,"pendingCover").get(frame)==null&&field(type,"ownedCover").get(frame)==next,
+      "replacement commits independently of old cover disposal");
+  var retained=new DiscImage();
+  field(type,"pendingCover").set(frame,retained);
+  next.failOnClose=true;
+  pass.setValue(nextPainter);
+  restore.invoke(frame);restore.invoke(frame);
+  check(next.closes==1&&retained.closes==1&&pass.getValue()==null
+      &&field(type,"ownedCover").get(frame)==null&&field(type,"pendingCover").get(frame)==null,
+      "page exit restores native cover and releases both images even when one fails to close");
+  System.out.println("PASS failed cover disposal cannot strand waiting pixels or interrupt native restoration");
   OpenRotationTest.main(new String[0]);
   nativeReturn(ctor.newInstance(plugin));
   captureCurrentPrimaryCover(plugin,ctor.newInstance(plugin));
@@ -122,6 +143,31 @@ public class ContinuousCoverTest {
   unavailableReturn(plugin,ctor.newInstance(plugin));
   System.out.println("PASS real production Frame: 100 playback-before- and playback-after-observer handoffs without native-layout gap, placeholder cannot eject, stationary cover, fresh-source atomic swap, exact disposal, rapid changes, no-media and page-exit cleanup");
   System.out.println("Native pixels and settled visibility are doubles; native Windows playback is outside this offline test.");
+ }
+
+ static void verifyDecorationHandoff(CdPageProbePlugin.DrawCover outgoing)throws Exception{
+  var overlay=new CoverSignatureOverlay();
+  try{
+   var png=java.nio.file.Files.readAllBytes(java.nio.file.Path.of("examples","signature.png"));
+   var art=CoverSignature.decode(png,CoverSignature.Options.DEFAULT,()->false);
+   check(overlay.prepare(art,outgoing.cover(),null,1f),"prepare a signature for the outgoing cover");
+   var sample=new CoverSignatureFade.Sample(.5f,.8f,false);
+   check(overlay.draw(null,420,420,sample),"the previous frame already painted the signature");
+   float opacity=DiscImage.lastOverlayOpacity;
+   check(overlay.drawRetained(null,420,420,outgoing.cover())&&DiscImage.lastOverlayOpacity==opacity,
+       "the playback-before-cover frame paints exactly the previous signature progress and opacity");
+   var incoming=new DiscImage();
+   check(!overlay.drawRetained(null,420,420,incoming),"outgoing signature is never applied to incoming pixels");
+   check(overlay.beginReturn(outgoing.cover(),100_000_000L),"return captures the previously painted ink");
+   check(overlay.drawReturning(null,420,420,outgoing.cover(),100_000_000L)&&DiscImage.lastOverlayOpacity==opacity,
+       "the first return frame retains the same amount of ink");
+   check(overlay.drawReturning(null,420,420,outgoing.cover(),190_000_000L)&&DiscImage.lastOverlayOpacity==opacity*.5f,
+       "the painted portion fades even when no disc is visible");
+   check(!overlay.drawReturning(null,420,420,incoming,190_000_000L),"return ink cannot move onto a new cover");
+   check(!overlay.drawReturning(null,420,420,outgoing.cover(),280_000_000L),"the final return frame is transparent");
+   check(overlay.prepare(art,incoming,null,1f)&&!overlay.drawRetained(null,420,420,incoming),
+       "reusing the texture does not copy the old cover's painted state to the new cover");
+  }finally{overlay.clear();}
  }
 
  @SuppressWarnings("unchecked") static void captureCurrentPrimaryCover(CdPageProbePlugin plugin,Object frame)throws Exception{
@@ -250,14 +296,14 @@ public class ContinuousCoverTest {
   var rect=new Rect(150,230,610,690);
   var centered=new Rect(570,230,1030,690);
   var bounds=new AtomicReference<>(centered);
-  var outgoingBounds=new Rect(500,120,1140,760);
+  var outgoingBounds=new AtomicReference<>(new Rect(500,120,1140,760));
   var outgoing=(LayoutCoordinates)Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),new Class[]{LayoutCoordinates.class},(p,m,a)->{
    if(m.getName().equals("isAttached"))return true;
    throw new AssertionError(m);
   });
   var root=(LayoutCoordinates)Proxy.newProxyInstance(LayoutCoordinates.class.getClassLoader(),new Class[]{LayoutCoordinates.class},(p,m,a)->{
    if(m.getName().equals("isAttached"))return true;
-   if(m.getName().equals("localBoundingBoxOf"))return a[0]==outgoing?outgoingBounds:bounds.get();
+   if(m.getName().equals("localBoundingBoxOf"))return a[0]==outgoing?outgoingBounds.get():bounds.get();
    throw new AssertionError(m);
   });
   field(type,"nativeRoot").set(frame,root);field(type,"viewportRoot").set(frame,root);
@@ -315,7 +361,15 @@ public class ContinuousCoverTest {
   check(retain.getValue()&&adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(4,-3,0)),
       "publish the final position before showing native pixels");
   advance.invoke(frame,end+128_000_000L);
-  check(!retain.getValue()&&prepare.getValue()&&toggles.get()==1,"corrected position releases one native return");
+  advance.invoke(frame,end+144_000_000L);
+  check(retain.getValue(),"coalesced Canvas paints cannot make a published correction visible");
+  var targetOffset=markReturnDraw(frame,adjustment.getValue(),false);
+  field(type,"appliedCoverTranslation").set(frame,new CoverHandoff.Translation(targetOffset.x()-4,targetOffset.y()));
+  advance.invoke(frame,end+160_000_000L);
+  check(retain.getValue(),"a redrawn sleeve still waits until the graphics layer uses the corrected position");
+  field(type,"appliedCoverTranslation").set(frame,targetOffset);
+  advance.invoke(frame,end+176_000_000L);
+  check(!retain.getValue()&&prepare.getValue()&&toggles.get()==1,"corrected and painted position releases one native return");
   check(adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(4,-3,0)),"retain position until the overlay is replaced");
   clear.invoke(frame);
   check(!prepare.getValue()&&adjustment.getValue().equals(CoverHandoff.ReturnAdjustment.ZERO),"native composition clears the adjustment");
@@ -331,7 +385,10 @@ public class ContinuousCoverTest {
   advance.invoke(frame,end-32_000_000L);advance.invoke(frame,end-16_000_000L);
   check(retain.getValue(),"a ready native cover must still wait for the last animated pose");
   advance.invoke(frame,end);
-  check(!retain.getValue()&&prepare.getValue(),"the native cover takes over on arrival without an extra hold");
+  check(retain.getValue(),"even a matching native cover waits for the endpoint pose to be drawn");
+  markReturnDraw(frame,adjustment.getValue(),true);
+  advance.invoke(frame,end+16_000_000L);
+  check(!retain.getValue()&&prepare.getValue(),"the native cover takes over immediately after the matching draw");
   clear.invoke(frame);
 
   motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
@@ -355,7 +412,9 @@ public class ContinuousCoverTest {
   advance.invoke(frame,end+384_000_000L);advance.invoke(frame,end+400_000_000L);
   check(retain.getValue()&&adjustment.getValue().equals(CoverHandoff.ReturnAdjustment.ZERO),
       "a late stable target still gets the brief position correction");
-  advance.invoke(frame,end+480_000_000L);advance.invoke(frame,end+496_000_000L);
+  advance.invoke(frame,end+480_000_000L);
+  markReturnDraw(frame,adjustment.getValue(),true);
+  advance.invoke(frame,end+496_000_000L);
   check(!retain.getValue()&&adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(3,0,0))&&toggles.get()==4,
       "late correction completes within the extended time limit");
   clear.invoke(frame);
@@ -375,6 +434,8 @@ public class ContinuousCoverTest {
   check(prepare.getValue(),"returning after a track change prepares the native small cover");
   bounds.set(new Rect(230,230,530,690));
   advance.invoke(frame,end-32_000_000L);advance.invoke(frame,end-16_000_000L);advance.invoke(frame,end);
+  markReturnDraw(frame,adjustment.getValue(),true);
+  advance.invoke(frame,end+16_000_000L);
   check(!retain.getValue()&&motion.pose().scale()==DiscTransition.COVER_START_SCALE&&toggles.get()==5,
       "a changed cover aspect settles in the original slot and retains the animated return");
   check(Math.abs(CoverHandoff.fromSlot(bounds.get(),650,0).scale()*650-460)<.001f,
@@ -386,14 +447,17 @@ public class ContinuousCoverTest {
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   end=start+180_000_000L;
   bounds.set(new Rect(234,227,534,687));
+  outgoingBounds.set(new Rect(140,220,620,700));
   HostCoverBridge.nodes=List.of(
-      new HostCoverBridge.Image(new HostCoverBridge.Decoded(cover),outgoing,640*640),
+      new HostCoverBridge.Image(new HostCoverBridge.Decoded(cover),outgoing,480*480),
       new HostCoverBridge.Image(newCover,root,300*460));
   advance.invoke(frame,end);advance.invoke(frame,end+16_000_000L);
   advance.invoke(frame,end+56_000_000L);
   check(retain.getValue()&&adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(2,-1.5f,0)),
-      "a larger outgoing node cannot block position correction for the returning cover");
-  advance.invoke(frame,end+96_000_000L);advance.invoke(frame,end+112_000_000L);
+      "a larger outgoing painter in the same left slot cannot override the current cover");
+  advance.invoke(frame,end+96_000_000L);
+  markReturnDraw(frame,adjustment.getValue(),true);
+  advance.invoke(frame,end+112_000_000L);
   check(!retain.getValue()&&adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(4,-3,0))&&toggles.get()==6,
       "handoff waits for the corrected small cover even when the outgoing node remains attached");
   clear.invoke(frame);
@@ -415,6 +479,7 @@ public class ContinuousCoverTest {
       "publish the corrected rectangle before returning to native pixels");
   check(Math.abs(CoverHandoff.fromSlot(clickedCover,650,aligned.sideDelta()).scale()*650-463)<.001f,
       "the final scale uses the visible native cover's long side");
+  markReturnDraw(frame,aligned,true);
   advance.invoke(frame,end+112_000_000L);
   check(!retain.getValue()&&toggles.get()==7,"a small size difference no longer forces a timeout");
   clear.invoke(frame);
@@ -433,9 +498,19 @@ public class ContinuousCoverTest {
   check(adjustment.getValue().equals(new CoverHandoff.ReturnAdjustment(0,116,116)),
       "a 75 percent crossfade origin converges to the settled primary slot during retraction");
   advance.invoke(frame,end-16_000_000L);advance.invoke(frame,end);
+  markReturnDraw(frame,adjustment.getValue(),true);
+  advance.invoke(frame,end+16_000_000L);
   check(!retain.getValue()&&toggles.get()==8,"handoff completes at the restored full size without a timeout");
   clear.invoke(frame);
   System.out.println("PASS return from the recorded 75 percent raised crossfade pose to the settled primary cover");
-  System.out.println("PASS native return starts during retraction, eases measured position drift without resizing, and guards centered frames");
+  System.out.println("PASS native return uses the painted endpoint and layer position even when draw and timer frames are coalesced");
+ }
+
+ private static CoverHandoff.Translation markReturnDraw(Object frame,CoverHandoff.ReturnAdjustment correction,
+     boolean layerApplied)throws Exception{
+  var offset=CoverHandoff.translationAt(new CoverHandoff.Translation(-259,-52),correction,1f);
+  field(frame.getClass(),"drawnReturn").set(frame,new CoverHandoff.ReturnFrame(correction,offset));
+  if(layerApplied)field(frame.getClass(),"appliedCoverTranslation").set(frame,offset);
+  return offset;
  }
 }

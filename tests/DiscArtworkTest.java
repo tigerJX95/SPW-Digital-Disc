@@ -14,7 +14,7 @@ public class DiscArtworkTest {
   byte[] originalBytes={1,2,3,4};
   check(java.util.Arrays.equals(originalBytes,DiscArtwork.readImageBytes(new ByteArrayInputStream(originalBytes),4)),
     "exact file read");
-  for(long wrongSize:new long[]{0,3,5,((long)LocalDiscService.MAX_BYTES)+1}){
+  for(long wrongSize:new long[]{0,3,5,((long)DiscArtwork.MAX_BYTES)+1}){
    try{
     DiscArtwork.readImageBytes(new ByteArrayInputStream(originalBytes),wrongSize);
     throw new AssertionError("accepted changed or invalid file length "+wrongSize);

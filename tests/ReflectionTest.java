@@ -35,6 +35,9 @@ public class ReflectionTest {
   verifyReturnReflection(reflection);
   verifySharedCoverCorners(reflection);
   verifyHoverScope(reflection);
+  verifyTransitionOverlays(reflection);
+  verifyDockedDiscOrientation();
+  verifySignatureMask(paint);
   var preview=new RootRasterTest.Raster(RenderWarmup.WIDTH,RenderWarmup.HEIGHT);
   var appearance=new DiscSettings.Appearance(DiscSettings.Style.CD,DiscSettings.VinylColor.BLUE);
   RenderWarmup.draw(preview.scope,preview::path,preview::source,new ReflectionRenderer(()->paint),appearance);
@@ -46,21 +49,139 @@ public class ReflectionTest {
   System.out.println("PASS production ReflectionRenderer + RootRenderer: mirrored cover and CD silhouette, 18% layer, vertical fade, transparent gap/outside, fully restored Canvas");
   System.out.println("Actual host gradient Brush used with Java2D Canvas/Paint adapter; Windows compositing awaits real-machine validation.");
  }
+ private static void verifyDockedDiscOrientation()throws Exception{
+  int side=240,amount=50;
+  var raster=new RootRasterTest.Raster(side+side/2,side);
+  int[] draws={0};
+  RootRenderer.Disc disc=(scope,x,y,diameter)->{
+   check(raster.graphics.getTransform().isIdentity(),"a docked rolling disc uses the original artwork orientation");
+   draws[0]++;
+   return true;
+  };
+  RootRenderer.paint(raster.scope,1,raster::source,disc,raster::path,1f,amount,false,null,
+      DiscMotionStyle.ROLLING.roll(1f,amount),DiscSettings.Style.CD,DiscSettings.VinylColor.BLACK,false,
+      DiscSettings.ReelColor.DEFAULT,new RootRenderer.CoverLayer(),8);
+  check(draws[0]==1,"the custom disc is drawn at the docking pose");
+ }
+ private static void verifyTransitionOverlays(ReflectionRenderer reflection)throws Exception{
+  float diagonal=(float)Math.sqrt(.5);
+  var axes=new CoverSignatureDirection[]{
+      new CoverSignatureDirection(1,0,0,60),
+      new CoverSignatureDirection(0,1,0,40),
+      new CoverSignatureDirection(diagonal,-diagonal,-28,42)};
+  float[] layerAlpha={1};
+  var maskPaint=(Paint)Proxy.newProxyInstance(Paint.class.getClassLoader(),new Class[]{Paint.class},
+      (obj,method,args)->switch(method.getName()){
+       case "getAlpha"->layerAlpha[0];
+       case "setAlpha"->{layerAlpha[0]=(Float)args[0];yield null;}
+       default->throw new AssertionError(method);
+      });
+  var mask=new CoverSignatureOverlay.Mask(maskPaint);
+  int side=240,amount=50,width=360;
+  for(var style:DiscMotionStyle.values())for(var axis:axes){
+   var r=new RootRasterTest.Raster(width,288);
+   var coverLayer=new RootRenderer.CoverLayer();
+   var mainAndMirror=new java.util.ArrayList<java.awt.geom.AffineTransform>();
+   RootRenderer.Source cover=new RootRenderer.Source(){
+    public void draw(androidx.compose.ui.graphics.drawscope.DrawScope scope,float w,float h){
+     mainAndMirror.add(r.graphics.getTransform());
+     r.source(scope,w,h);
+    }
+    public void drawSleeveOverlay(androidx.compose.ui.graphics.drawscope.DrawScope scope,float w,float h){
+     check(r.graphics.getTransform().equals(mainAndMirror.getLast()),"signature stays attached to each "+style+" sleeve");
+     check(r.graphics.getClip()!=null,"signature inherits the sleeve clip");
+     try{
+      mask.draw(scope,new androidx.compose.ui.geometry.Rect(20,183,80,223),axis,60,40,.55f,()->{
+       r.graphics.setColor(java.awt.Color.MAGENTA);
+       r.graphics.fillRect(20,183,60,40);
+      });
+     }catch(Exception error){throw new AssertionError(error);}
+    }
+   };
+   RootRenderer.Disc disc=new RootRenderer.Disc(){
+    @Override public boolean draw(androidx.compose.ui.graphics.drawscope.DrawScope scope,float x,float y,float d){
+     r.graphics.setColor(java.awt.Color.ORANGE);
+     r.graphics.fill(new java.awt.geom.Ellipse2D.Float(x-d*.5f,y-d*.5f,d,d));
+     return true;
+    }
+   };
+   ReflectionRenderer.Content draw=()->RootRenderer.paint(r.scope,1,cover,disc,r::path,
+       .5f,amount,false,null,style.roll(.5f,amount),DiscSettings.Style.CD,DiscSettings.VinylColor.BLACK,false,
+       DiscSettings.ReelColor.DEFAULT,coverLayer,8);
+   draw.draw();
+   reflection.draw(r.scope,side,width,36,4,draw);
+   check(mainAndMirror.size()==2&&!mainAndMirror.getFirst().equals(mainAndMirror.getLast()),
+       "both main and mirrored covers receive the transition");
+   check(mainAndMirror.getFirst().isIdentity(),"the disc transition never transforms the cover or its signature");
+   check(r.perspectiveTransforms==0,"disc movement does not apply a projection to the sleeve or its reflection");
+   boolean hasInk=false;
+   for(int y=0;y<side&&!hasInk;y++)for(int x=0;x<side&&!hasInk;x++)hasInk=r.bitmap.getRGB(x,y)==0xffff00ff;
+   check(hasInk,"each direction renders ink inside the animated sleeve");
+   check(r.saved.isEmpty()&&r.graphics.getTransform().isIdentity()&&r.graphics.getClip()==null,
+       "style, mask and reflection leave Canvas state restored");
+  }
+  System.out.println("PASS style transforms, three signature directions and shared sleeve/mirror clipping");
+ }
+ private static void verifySignatureMask(Paint paint)throws Exception{
+  paint.setAlpha(1f);
+  float diagonal=(float)Math.sqrt(.5);
+  var axes=new CoverSignatureDirection[]{
+      new CoverSignatureDirection(1,0,0,100),
+      new CoverSignatureDirection(0,1,0,100),
+      new CoverSignatureDirection(diagonal,-diagonal,-70,70)};
+  int[][] visible={{50,90},{90,50},{50,130}};
+  int[][] hidden={{130,90},{90,130},{130,50}};
+  var mask=new CoverSignatureOverlay.Mask(paint);
+  var bounds=new androidx.compose.ui.geometry.Rect(40,40,140,140);
+  int background=0xff203040;
+  for(int i=0;i<axes.length;i++){
+   var raster=new RootRasterTest.Raster(180,180);
+   raster.graphics.setColor(new java.awt.Color(background,true));
+   raster.graphics.fillRect(0,0,180,180);
+   mask.draw(raster.scope,bounds,axes[i],100,100,.5f,()->{
+    raster.graphics.setColor(java.awt.Color.WHITE);
+    raster.graphics.fillRect(40,40,100,100);
+   });
+   check(raster.bitmap.getRGB(visible[i][0],visible[i][1])==0xffffffff,"sweep begins at the expected side");
+   check(raster.bitmap.getRGB(hidden[i][0],hidden[i][1])==background,"sweep leaves the far side unchanged");
+   int edge=raster.bitmap.getRGB(90,90)&255;
+   check(edge>64&&edge<255,"sweep has a feathered edge at its midpoint");
+   check(raster.bitmap.getRGB(10,10)==background&&raster.saved.isEmpty(),"signature mask leaves the cover and its layer intact");
+  }
+  System.out.println("PASS three signature sweep directions, soft edges and isolated artwork layer");
+ }
  private static void verifyHoverScope(ReflectionRenderer reflection)throws Exception{
   var r=new RootRasterTest.Raster(840,488);
   var coverLayer=new RootRenderer.CoverLayer();
   coverLayer.tilt=new CoverHover.Tilt(.85f,-.65f);
   int[] calls={0};
+  var overlayTransforms=new java.util.ArrayList<java.awt.geom.AffineTransform>();
+  var coverTransforms=new java.util.ArrayList<java.awt.geom.AffineTransform>();
+  RootRenderer.Source sleeve=new RootRenderer.Source(){
+   public void draw(androidx.compose.ui.graphics.drawscope.DrawScope scope,float w,float h){
+    coverTransforms.add(r.graphics.getTransform());
+    r.source(scope,w,h);
+   }
+   public void drawSleeveOverlay(androidx.compose.ui.graphics.drawscope.DrawScope scope,float w,float h){
+    overlayTransforms.add(r.graphics.getTransform());
+    check(r.graphics.getClip()!=null,"signature shares the cover's rounded clip");
+   }
+  };
   RootRenderer.Disc disc=(scope,x,y,d)->{
    check(r.graphics.getTransform().getScaleX()==1,"the sleeve perspective does not affect disc geometry");
    calls[0]++;return false;
   };
-  ReflectionRenderer.Content draw=()->RootRenderer.paint(r.scope,1,r::source,disc,r::path,
+  ReflectionRenderer.Content draw=()->RootRenderer.paint(r.scope,1,sleeve,disc,r::path,
       1,100,true,FrontRendererTest.layer(),0,DiscSettings.Style.CD,DiscSettings.VinylColor.BLACK,false,
       DiscSettings.ReelColor.DEFAULT,coverLayer,12);
   draw.draw();
   reflection.draw(r.scope,420,840,64,4,draw);
   check(r.perspectiveTransforms==2&&calls[0]==2,"main and reflected sleeves receive one hover transform each");
+  check(overlayTransforms.size()==2&&coverTransforms.size()>=2
+      &&overlayTransforms.get(0).equals(coverTransforms.get(0))
+      &&coverTransforms.contains(overlayTransforms.get(1))
+      &&!overlayTransforms.get(0).equals(overlayTransforms.get(1)),
+      "signature uses exactly the sleeve transform in both passes and stays off the generated disc");
   check(r.saved.isEmpty()&&r.graphics.getTransform().isIdentity(),"hover restores the surrounding canvas transform");
  }
  private static void verifyReturnReflection(ReflectionRenderer renderer)throws Exception{

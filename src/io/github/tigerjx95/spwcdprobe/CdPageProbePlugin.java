@@ -62,6 +62,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
  private long previewPublication;
  private final MutableState<Long> discRevision=state(0L);
  private LocalDiscService<DiscImage> localDiscs;
+ private CoverSignature signatures;
+ private final CuePlaybackTrack signatureCue=new CuePlaybackTrack();
+ private final MutableState<Long> signatureRevision=state(0L);
  private final MutableState<DiscSettings.Values> displaySettings=state(DiscSettings.DEFAULT);
  private DiscSettings discSettings;
  private final PlaybackStateReader playbackState=new PlaybackStateReader();
@@ -74,7 +77,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
  }
  private record PreparedAppearance(DiscSettings.Appearance appearance,RootRenderer.Finishes finishes){}
  private record CoverOrigin(Viewport viewport,Rect bounds){}
- record DrawCover(Object painter, DiscImage cover, float exposed) {}
+ record DrawCover(Object painter, DiscImage cover, float exposed, boolean outgoing) {}
  private final class Frame {
   final MutableState<Viewport> viewport=state(new Viewport(0,0));
   final MutableState<Object> artwork=state(null);
@@ -113,14 +116,18 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final MutableState<DiscSettings.AlbumKey> observedAlbum=state(null);
   ReflectionRenderer reflection;
   final RootRenderer.CoverLayer coverLayer=new RootRenderer.CoverLayer();
+  final CoverSignatureOverlay signatureOverlay=new CoverSignatureOverlay();
+  final CoverSignatureFade signatureFade=new CoverSignatureFade();
   final CoverHover coverHover=new CoverHover();
   final MutableState<CoverHover.Tilt> coverTilt=state(CoverHover.Tilt.FLAT);
   final MutableState<Object> hoverFrameRequest=state(null);
   long lastHoverFrame;
   boolean hoverTimerFallback;
   boolean hoverReady(){
-   return motion.phase()==DiscTransition.Phase.OPEN&&Boolean.TRUE.equals(ready.getValue())
-       &&passPainter.getValue()!=null&&pendingCover==null&&!fallbackActive;
+   var phase=motion.phase();
+   boolean coverInPlace=phase==DiscTransition.Phase.OPEN||phase==DiscTransition.Phase.TRACK_WAIT
+       ||(phase==DiscTransition.Phase.OPENING&&!motion.pageEntryAnimating());
+   return coverInPlace&&Boolean.TRUE.equals(ready.getValue())&&passPainter.getValue()!=null&&!fallbackActive;
   }
   void moveCoverPointer(long location){
    if(!hoverReady())return;
@@ -191,6 +198,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final MutableState<CoverHandoff.ReturnAdjustment> returnAdjustment=state(CoverHandoff.ReturnAdjustment.ZERO);
   Runnable nativeReturnAction;
   long nativeReturnStarted;
+  CoverHandoff.Translation appliedCoverTranslation;
+  CoverHandoff.ReturnFrame drawnReturn;
   final RevealCycle revealCycle=new RevealCycle();
   final CoverSelection coverSelection=new CoverSelection();
   final TrackEntryGate trackGate=new TrackEntryGate();
@@ -199,6 +208,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final DiscTransition motion=new DiscTransition();
   final MutableState<DiscTransition.Pose> pose=state(motion.pose());
   DiscTransition.Pose drawnEntryPose;
+  void enterMotion(boolean fromPrimary){
+   motion.setStyle(displaySettings.getValue().motionStyle());
+   if(fromPrimary)motion.enter();else motion.enterFromPlaybackBar();
+  }
   void freezeRotation(long now){rotationAngle.setValue(rotation.freeze(now));}
   void closeMotion(long now,Runnable done,boolean visibleDisc){
    if(motion.closing()||motion.finished())return;
@@ -209,35 +222,44 @@ public final class CdPageProbePlugin extends SpwPlugin {
    motion.setSpeed(displaySettings.getValue().motionSpeed());
    boolean originReady=coverOrigin!=null&&coverHandoff!=null&&suppressionApplied
        &&coverOrigin.viewport().equals(viewport.getValue());
+   boolean fadingSignature=signatureOverlay.beginReturn(visualCover(),now);
+   signatureFade.reset();
    clearEntryTiming();
    motion.tickEntryFrame(now,false);
    motion.close(now,()->{
     resetCoverHover();
     pose.setValue(motion.pose());
     if(!preparingNativeReturn.getValue()){retainingReturn.setValue(false);done.run();}
-   },visibleDisc,originReady);
+   },visibleDisc,originReady,fadingSignature?CoverSignatureFade.RETURN_DURATION_NS:0);
    // Keep the Canvas visible while the native layout and its shadow settle.
    if(originReady&&motion.closing()&&visualCover()!=null){
     nativeReturnAction=done;
+    drawnReturn=null;
     preparingNativeReturn.setValue(true);
     retainingReturn.setValue(true);
    }
    pose.setValue(motion.pose());
+   if(fadingSignature&&suppressionApplied)CanvasWidget.requestDraw(widgetRoot);
   }
   void advanceMotion(long now){
    boolean redrawEntry=motion.entryAnimating();
    boolean redrawMotion=redrawEntry||motion.closing();
-   boolean changed=motion.tickEntryFrame(now,suppressionApplied&&pose.getValue().equals(drawnEntryPose));
+   boolean previousPoseDrawn=suppressionApplied&&pose.getValue().equals(drawnEntryPose);
+   boolean rollingReturn=motion.closing()&&motion.style()==DiscMotionStyle.ROLLING;
+   boolean visibleRollingReturn=rollingReturn&&displaySettings.getValue().amount()>0&&suppressionApplied
+       &&widgetRoot!=null&&widgetRoot.isAttached()&&passPainter.getValue()!=null;
+   boolean changed=rollingReturn?motion.tickRollingReturnFrame(now,visibleRollingReturn,previousPoseDrawn)
+       :motion.tickEntryFrame(now,previousPoseDrawn);
    // Widget width conservatively bounds both cover centering and disc travel,
    // including full exposure. Never advance navigation during the brake.
    changed=motion.finishSubpixelReturn(now,widgetWidth)||changed;
    advanceCoverHover(now);
-   if(changed){
-    pose.setValue(motion.pose());
-    // Request a draw even when Compose batches state notifications.
-    if(redrawMotion&&suppressionApplied&&CanvasWidget.requestDraw(widgetRoot)&&redrawEntry&&entryTiming!=null)
-     entryTiming.drawRequested();
-   }
+   if(changed)pose.setValue(motion.pose());
+   // Ask again if Compose coalesced the previous rolling pose.
+   boolean redraw=redrawMotion&&(changed||(visibleRollingReturn&&!previousPoseDrawn));
+   if(suppressionApplied&&(redraw||signatureFade.active()||signatureOverlay.returning(now))
+       &&CanvasWidget.requestDraw(widgetRoot)&&redrawEntry&&entryTiming!=null)
+    entryTiming.drawRequested();
    if(preparingNativeReturn.getValue()&&retainingReturn.getValue())observeNativeReturn(now);
   }
   boolean canUseEntryClock(){
@@ -281,14 +303,22 @@ public final class CdPageProbePlugin extends SpwPlugin {
     action.run();
    }
    Rect origin=coverOrigin!=null&&coverOrigin.viewport().equals(viewport.getValue())?coverOrigin.bounds():null;
-   Rect nativeBounds=nativeLyrics&&origin!=null?nativeCoverBounds(origin,null):null;
-   var priorAdjustment=returnAdjustment.getValue();
+   Rect nativeBounds=null;
+   if(nativeLyrics&&origin!=null){
+    // During a crossfade prefer the artwork whose pixels are on the Canvas.
+    if(ownedSource!=null)nativeBounds=nativeCoverBounds(origin,ownedSource);
+    // The primary page may load the same artwork through a new painter.
+    if(nativeBounds==null)nativeBounds=nativeCoverBounds(origin,null);
+   }
    var adjustment=returnPosition.observe(origin,nativeBounds,now);
    returnAdjustment.setValue(adjustment);
    if(!motion.finished())return;
    if(nativeReturnStarted==0)nativeReturnStarted=now;
-   // Give the corrected position a frame before releasing the overlay.
-   boolean aligned=returnPosition.aligned(priorAdjustment)&&returnPosition.aligned(adjustment);
+   // Timer ticks and Compose paints are not paired. Wait for both the
+   // corrected sleeve draw and its matching layer translation.
+   boolean aligned=drawnReturn!=null&&returnPosition.aligned(adjustment)
+       &&returnPosition.aligned(drawnReturn.adjustment())
+       &&drawnReturn.offset().closeTo(appliedCoverTranslation);
    long hold=now-nativeReturnStarted;
    long limit=returnPosition.stable()?NATIVE_RETURN_ALIGNMENT_LIMIT_NS:NATIVE_RETURN_TIMEOUT_NS;
    if(aligned||hold>=limit){
@@ -298,10 +328,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
     // actually replaces the Canvas.
     if(nativeLyrics)retainingReturn.setValue(false);
     else clearReturnHandoff();
-   }
+   }else if(suppressionApplied)CanvasWidget.requestDraw(widgetRoot);
   }
   void clearReturnHandoff(){
-   nativeReturnAction=null;nativeReturnStarted=0;
+   nativeReturnAction=null;nativeReturnStarted=0;drawnReturn=null;
    returnPosition.reset();returnAdjustment.setValue(CoverHandoff.ReturnAdjustment.ZERO);
    preparingNativeReturn.setValue(false);retainingReturn.setValue(false);
   }
@@ -312,24 +342,30 @@ public final class CdPageProbePlugin extends SpwPlugin {
   void releaseCover(DiscImage cover){
    if(cover==null)return;
    var cache=generatedCdRaster;
-   if(cache!=null)cache.release(cover);
-   cover.close();
+   if(cache!=null)try{cache.release(cover);}
+   catch(RuntimeException|LinkageError error){report("COVER_CACHE_RELEASE_ERROR "+error.getClass().getSimpleName());}
+   try{cover.close();}
+   catch(RuntimeException|LinkageError error){report("COVER_RELEASE_ERROR "+error.getClass().getSimpleName());}
   }
   void clearCover(){
+   drawnReturn=null;
    resetCoverHover();
+   signatureOverlay.clear();
+   signatureFade.reset();
    fallbackActive=false;
-   releaseCover(ownedCover);ownedCover=null;
-   releaseCover(pendingCover);pendingCover=null;
+   var previous=ownedCover;var waiting=pendingCover;
+   ownedCover=null;pendingCover=null;ownedSource=null;lastCaptureFailure=null;
    cdRasterChoice=null;
-   ownedSource=null;lastCaptureFailure=null;
+   releaseCover(previous);releaseCover(waiting);
   }
   void awaitCover(){
-   resetCoverHover();
+   drawnReturn=null;
    // Retain only the pixels already on screen, in the same Canvas geometry.
    // This is a visual placeholder, never proof of current-track readiness.
    if(ownedCover!=null){
-    releaseCover(pendingCover);
+    var waiting=pendingCover;
     pendingCover=ownedCover;ownedCover=null;
+    releaseCover(waiting);
    }
    ownedSource=null;lastCaptureFailure=null;
   }
@@ -339,8 +375,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(!secondary||painter==null)return null;
    // The native layer already ceded this pass. Retain its selected cover
    // even if playback advanced, but never expose a CD for the outgoing song.
-   boolean showDisc=drawSong!=null&&Objects.equals(drawSong,playbackSong)&&(ownedCover!=null||pendingCover==null);
-   return new DrawCover(painter,visualCover(),showDisc?exposed:0f);
+   boolean outgoing=!Objects.equals(drawSong,playbackSong);
+   boolean showDisc=drawSong!=null&&!outgoing&&(ownedCover!=null||pendingCover==null);
+   return new DrawCover(painter,visualCover(),showDisc?exposed:0f,outgoing);
   }
   void prepareHiddenDisc(androidx.compose.ui.graphics.drawscope.DrawScope scope, float exposed, int amount,
       float aspect, boolean trimmed, DiscSettings.Style style, DiscSettings.VinylColor vinylColor,
@@ -418,12 +455,16 @@ public final class CdPageProbePlugin extends SpwPlugin {
    try{item=WorkshopApi.playback().getCurrentMediaItem();}catch(Exception unavailable){return null;}
    String song=item==null?null:item.getPath();
    if(!Objects.equals(song,observedSong)){
+    requestSignature(item,song,CuePlaybackTrack.snapshot());
     observe(song,albumKey(item));
     return resolvePresentation(observedSource);
    }
    return resolvePresentation(source());
   }
   Object resolvePresentation(Object live){
+   // Hold the artwork that carries the fading ink until both have finished their pass.
+   if(motion.closing()&&signatureOverlay.returning(System.nanoTime())&&visualCover()!=null)
+    return ownedCover!=null?ownedSource:pendingCover;
    if(live==null&&coverAvailability.missing(observedSong)){
     Object placeholder=placeholder();
     if(placeholder!=null){
@@ -438,9 +479,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(live!=null&&live!=ownedSource&&live!=lastCaptureFailure)try{
     long started=System.nanoTime();
     DiscImage copy=HostCoverBridge.capture(live);
-    DiscImage previous=ownedCover;ownedCover=copy;ownedSource=live;
-    releaseCover(previous);
-    releaseCover(pendingCover);pendingCover=null;
+    var previous=ownedCover;var waiting=pendingCover;
+    ownedCover=copy;ownedSource=live;pendingCover=null;
+    releaseCover(previous);releaseCover(waiting);
     report("COVER_OWNED source="+System.identityHashCode(live)+" elapsedUs="+elapsedMicros(started));
    }catch(Exception|LinkageError error){lastCaptureFailure=live;report("COVER_CAPTURE_ERROR "+error.getClass().getSimpleName());}
    // The host may dispose every outgoing image node when its own transition
@@ -497,9 +538,11 @@ public final class CdPageProbePlugin extends SpwPlugin {
    passPainter.setValue(null);suppressionApplied=false;lastPainted=null;
    clearEntryTiming();coverHandoff=null;
    if(edge==RevealCycle.Edge.SHOWN){
+    var signatureService=signatures;
+    if(signatureService!=null)signatureService.beginDisplay();
     revealMeasured=slowEntryDrawLogged=spinMeasured=false;previousSpinDraw=0;
     boolean fromPrimary=enteringFromPrimary||coverOrigin!=null;
-    if(fromPrimary)motion.enter();else motion.enterFromPlaybackBar();
+    enterMotion(fromPrimary);
     enteringFromPrimary=false;
     entryTiming=entryTimings.begin(System.nanoTime());
     report("PRESENTATION_READY restart cover-first entry from="+(fromPrimary?"primary":"playbackBar"));
@@ -697,6 +740,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
    localDiscs=new LocalDiscService<>(this::currentSong,DiscImage.decoder(),()->discRevision.setValue(discRevision.getValue()+1),this::report);
    localDiscs.setNames(displaySettings.getValue().localNames());
    localDiscs.start();
+   signatures=new CoverSignature(owner->javax.swing.SwingUtilities.invokeLater(()->{
+    if(running&&signatures==owner)signatureRevision.setValue(signatureRevision.getValue()+1);
+   }));
    renderWarmupPending=true;renderWarmupDone=false;entryTimings.restart();
    generatedCdRaster=new GeneratedCdRaster(this::report);
    reelRasters=DiscSurfaceRaster.reel(this::report);
@@ -750,7 +796,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
   if(!lyrics&&!frame.secondary){
    if(frame.enteringFromPrimary&&frame.coverOrigin==null)frame.coverOrigin=frame.captureCoverOrigin();
    frame.keepPrimaryCover.setValue(frame.coverOrigin!=null);
-   frame.trackGate.reset();frame.motion.enter();frame.pose.setValue(frame.motion.pose());
+   frame.trackGate.reset();frame.enterMotion(true);frame.pose.setValue(frame.motion.pose());
   }
   // Native return paths may change the page before invoking our cover callback.
   // Retain the secondary visual until its disc is fully retracted.
@@ -835,8 +881,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
       // Move the whole layer so the incoming cover and reflection stay within its recording bounds.
       float remaining=CoverHandoff.remaining(frame.pose.getValue().scale());
       var alignment=frame.returnAdjustment.getValue();
-      layer.setTranslationX(translation==null?0f:(translation.x()+alignment.x())*remaining);
-      layer.setTranslationY(translation==null?0f:(translation.y()+alignment.y())*remaining);
+      var offset=CoverHandoff.translationAt(translation,alignment,remaining);
+      layer.setTranslationX(offset.x());
+      layer.setTranslationY(offset.y());
+      frame.appliedCoverTranslation=offset;
       return Unit.INSTANCE;
      });
      widget=OnGloballyPositionedModifierKt.onGloballyPositioned(widget,coords->{
@@ -855,12 +903,14 @@ public final class CdPageProbePlugin extends SpwPlugin {
       // Read before the early return: even an empty cached draw must remain
       // subscribed to the next source publication and recover without layout.
       DiscTransition.Pose motion=frame.pose.getValue();
-      float angle=frame.rotationAngle.getValue();
+      float playbackAngle=frame.rotationAngle.getValue();
       final String drawSong=frame.observedSong;
       String playbackSong;
       try{playbackSong=currentSong();}catch(Exception unavailable){playbackSong=null;}
       DrawCover selected=frame.drawCover(drawSong,playbackSong,motion.exposed());
       if(selected==null)return Unit.INSTANCE;
+      var motionStyle=frame.motion.style();
+      float angle=(playbackAngle+motionStyle.roll(selected.exposed(),amount))%360f;
       Object painter=selected.painter();
       var timing=frame.entryTiming;
       boolean firstPaint=frame.lastPainted!=painter;
@@ -874,6 +924,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
       long reflectionNanos=0;
       try{
        discRevision.getValue(); // Observe async image publication, including same-song file replacement.
+       signatureRevision.getValue();
        LocalDiscService<DiscImage> service=localDiscs;
        var album=frame.observedAlbum.getValue();
        var appearance=display.appearanceFor(album);
@@ -955,9 +1006,37 @@ public final class CdPageProbePlugin extends SpwPlugin {
         canvas.translate(offset+pivot,plan.side()*.5f);
         canvas.scale(scale,scale);
         canvas.translate(-pivot,-plan.side()*.5f);
+        boolean coverOnly=amount==0;
+        boolean closing=phase==DiscTransition.Phase.CLOSING;
+        long signatureNow=System.nanoTime();
+        var signatureService=signatures;
+        var signature=signatureService!=null&&!closing&&!selected.outgoing()?signatureService.display(drawSong):null;
+        boolean continuingSignature=signature!=null&&signature.continuing();
+        if(signature!=null)frame.signatureFade.bind(signature.presentation(),signature.artwork());
+        var signaturePhase=CoverSignatureFade.playbackPhase(phase,frame.motion.pageEntryAnimating(),continuingSignature);
+        boolean showingSignature=CoverSignatureFade.settled(signaturePhase,coverOnly);
+        // The waiting cover can carry the same signature while the new track's cover loads.
+        boolean matchingCover=cover!=null&&(cover==frame.ownedCover||(continuingSignature&&cover==frame.pendingCover));
+        var signatureArtwork=showingSignature&&signature!=null&&matchingCover&&!frame.fallbackActive?signature.artwork():null;
+        if(!selected.outgoing()&&signature==null&&phase==DiscTransition.Phase.OPEN&&cover!=frame.pendingCover)
+         frame.signatureOverlay.clear();
+        boolean signatureReady=signatureArtwork!=null&&frame.signatureOverlay.prepare(signatureArtwork,cover,bounds,aspect);
+        boolean animateSignature=signatureReady&&signature.animate();
+        var revealStyle=frame.signatureOverlay.directional()?CoverSignatureFade.Reveal.SWEEP:CoverSignatureFade.Reveal.FADE;
+        var signatureReveal=closing||selected.outgoing()?null:frame.signatureFade.sample(signaturePhase,coverOnly,signatureReady,
+            revealStyle,animateSignature,signatureNow);
         RootRenderer.Source source=cover==null?null:new RootRenderer.Source(){
          public void draw(androidx.compose.ui.graphics.drawscope.DrawScope target,float w,float h)throws Exception{
           if(trim)cover.drawTrimmedCover(target,w,h,bounds);else cover.drawCover(target,w,h);
+         }
+         @Override public void drawSleeveOverlay(androidx.compose.ui.graphics.drawscope.DrawScope target,float w,float h){
+          if(closing){
+           frame.signatureOverlay.drawReturning(target,w,h,cover,signatureNow);
+          }else if(selected.outgoing()){
+           frame.signatureOverlay.drawRetained(target,w,h,cover);
+          }else if(frame.signatureOverlay.draw(target,w,h,signatureReveal)&&signature!=null){
+           signatureService.recordPaint(drawSong,signature,signatureReveal.progress()==1f);
+          }
          }
          @Override public RootRenderer.FramedArtwork vinylLabel(){return framedArtwork();}
          @Override public RootRenderer.FramedArtwork discArtwork(){return framedArtwork();}
@@ -1007,6 +1086,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
          }catch(Exception error){report("REFLECTION_ERROR "+error.getClass().getSimpleName());}
          finally{if(reflectionStarted!=0)reflectionNanos=System.nanoTime()-reflectionStarted;}
         }
+        if(returningCover&&shrink==1f&&exposed==0f)
+         frame.drawnReturn=new CoverHandoff.ReturnFrame(alignment,CoverHandoff.translationAt(translation,alignment,shrink));
        }finally{canvas.restore();}
        if(selected.exposed()==motion.exposed())frame.drawnEntryPose=motion;
        if(timing!=null){
@@ -1018,7 +1099,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
         }
        }
        if(measureSpin){
-        if(phase==DiscTransition.Phase.OPEN&&angle!=0&&selected.exposed()>0){
+        if(phase==DiscTransition.Phase.OPEN&&playbackAngle!=0&&selected.exposed()>0){
          frame.spinMeasured=true;
          long gap=frame.previousSpinDraw==0?0:(started-frame.previousSpinDraw)/1_000;
          report("ROTATION_FIRST_DRAW style="+style+" gapUs="+gap+" elapsedUs="+elapsedMicros(started)
@@ -1185,7 +1266,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
   if(localDiscs!=null)localDiscs.setNames(value.localNames());
   displaySettings.setValue(value);
-  report("DISC_SETTINGS amount="+value.amount()+" front="+value.front()+" rotate="+value.rotate()+" vinyl="+value.vinyl());
+  report("DISC_SETTINGS amount="+value.amount()+" front="+value.front()+" rotate="+value.rotate()+" vinyl="+value.vinyl()
+      +" motion="+value.motionStyle());
  }
  private void observeSources(){
   if(!running)return;
@@ -1202,6 +1284,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     preview.request(entry);
    }
    if(localDiscs!=null)localDiscs.request(song);
+   requestSignature(item,song,CuePlaybackTrack.snapshot());
    boolean changed=false;
    boolean entryVisible=false;
    synchronized(frames){for(var it=frames.iterator();it.hasNext();){
@@ -1245,6 +1328,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
    report("RENDER_WARMUP_SKIPPED "+unavailable.getClass().getSimpleName());
   }
  }
+ private void requestSignature(MediaItem item,String song,String cueSnapshot){
+  if(signatures==null)return;
+  if(item==null||song==null){
+   signatureCue.reset();
+   signatures.request(null);
+   return;
+  }
+  var segment=signatureCue.segment(song,cueSnapshot,CuePlaybackTrack.artistSnapshot());
+  signatures.request(new CoverSignature.Track(song,segment==null?null:segment.startFrame(),item.getAlbum(),
+      segment==null?item.getArtist():segment.artist(),item.getAlbumArtist(),segment==null?null:segment.albumArtist()));
+ }
  private void animateFrames(){
   if(!running)return;
   long now=System.nanoTime();
@@ -1253,8 +1347,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
   try{item=WorkshopApi.playback().getCurrentMediaItem();}
   catch(Exception unavailable){playbackAvailable=false;}
   String song=item==null?null:item.getPath();
+  var album=albumKey(item);
   String cueSnapshot=playbackAvailable?CuePlaybackTrack.snapshot():null;
   if(playbackAvailable&&localDiscs!=null){localDiscs.request(song);localDiscs.resolveSlowLookup(song);}
+  if(playbackAvailable)requestSignature(item,song,cueSnapshot);
   boolean sourceChanged=false;
   var display=displaySettings.getValue();
   boolean rotate=display.rotate();
@@ -1283,8 +1379,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    try{
     if(frame.entryTiming!=null)frame.entryTiming.clock(now);
     frame.motion.setSpeed(display.motionSpeed());
-    if(frame.motion.phase()==DiscTransition.Phase.IDLE){frame.motion.enter();frame.pose.setValue(frame.motion.pose());}
-    var album=Objects.equals(song,frame.observedSong)?frame.observedAlbum.getValue():albumKey(item);
+    if(frame.motion.phase()==DiscTransition.Phase.IDLE){frame.enterMotion(true);frame.pose.setValue(frame.motion.pose());}
     sourceChanged|=frame.observe(song,album);
     boolean switched=frame.trackGate.observe(song,now);
     boolean cueChanged=frame.cueTrack.changed(song,cueSnapshot);
@@ -1365,6 +1460,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
   closeResource("tape-raster",reelTapeRaster);reelTapeRaster=null;
   closeResource("vinyl-raster",vinylSurfaceRaster);vinylSurfaceRaster=null;
   closeResource("local-images",localDiscs);localDiscs=null;
+  closeResource("signatures",signatures);signatures=null;signatureCue.reset();
   for(int i=handles.size()-1;i>=0;i--)try{handles.get(i).close();}catch(Throwable e){report("UNHOOK_WARNING "+e.getClass().getSimpleName());}
   handles.clear();rawSource.remove();report("STOP SelfDraw disabled; native fallback");
  }
