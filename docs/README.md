@@ -52,6 +52,12 @@
 https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 
 
+## 碟片滚动动画、专辑 Logo、艺术家签名
+https://github.com/user-attachments/assets/e3941598-958a-4aa5-a392-ae91a96079f2
+
+
+
+
 ## 安装与使用
 
 本版适配 SPW 1.20.0 Windows Steam，并在过渡期保留 SPW 1.19.0 与 1.19.3 的兼容配置。各渠道此前的兼容记录见[历史版本](CHANGELOG_HISTORY.md)。
