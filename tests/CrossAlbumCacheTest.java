@@ -41,10 +41,36 @@ public class CrossAlbumCacheTest {
   check(size(service)==0&&bytes(service)==0,"cache must clear after a native release error");
   check(log.stream().anyMatch(line->line.equals("LOCAL_CD_CLOSE_ERROR UnsatisfiedLinkError")),"native close failure is recorded");
  }
+ private static void repeatedAlbumChanges(List<String> tracks)throws Exception{
+  var song=new AtomicReference<String>();
+  var images=new ArrayList<Asset>();
+  try(var service=new LocalDiscService<Asset>(song::get,(data,width,height)->{
+   var asset=new Asset(width);
+   images.add(asset);
+   return asset;
+  },()->{},s->{})){
+   for(int step=0;step<1000;step++){
+    String track=tracks.get(step%tracks.size());
+    select(service,song,track);
+    var current=get(service,track);
+    check(current!=null&&current.closed==0,"current album keeps its own open artwork");
+    check(size(service)<=LocalDiscService.CACHE_ENTRIES&&bytes(service)<=LocalDiscService.CACHE_BYTES,
+        "both cache limits hold throughout repeated album changes");
+    if(step%25==24){
+     song.set(null);
+     service.request(null);
+     check(size(service)==0&&bytes(service)==0,"clearing playback retires all cached artwork");
+    }
+   }
+  }
+  check(images.stream().allMatch(asset->asset.closed==1),"release every image once after repeated album changes");
+  System.out.println("PASS 1000 album changes and 40 playback resets stay within both cache limits and release every image");
+ }
  public static void main(String[] args)throws Exception{
   Path root=Files.createTempDirectory("cross-album-cache");byte[] png=LocalDiscServiceTest.png(0xffb42658);
   var songs=new ArrayList<String>();for(int i=0;i<6;i++)songs.add(album(root,"album"+i,png));
   closeDespiteNativeError(songs.subList(0,3));
+  repeatedAlbumChanges(songs);
   var song=new AtomicReference<String>();var made=new ArrayList<Asset>();var decodes=new AtomicInteger();var revisions=new AtomicInteger();var duringDecode=new AtomicReference<Runnable>();var log=new ArrayList<String>();
   var service=new LocalDiscService<Asset>(song::get,(b,w,h)->{decodes.incrementAndGet();var probe=duringDecode.getAndSet(null);if(probe!=null)probe.run();var a=new Asset(w);made.add(a);return a;},revisions::incrementAndGet,log::add);
   var first=new ArrayList<Asset>();

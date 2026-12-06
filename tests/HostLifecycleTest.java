@@ -16,7 +16,7 @@ import java.util.function.Consumer;
 
 public class HostLifecycleTest {
  private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
- private static Field field(Object target,String name)throws Exception{
+ private static Field field(Object target,String name)throws NoSuchFieldException{
   Field result=target.getClass().getDeclaredField(name);result.setAccessible(true);return result;
  }
  private static void settings(Path dir)throws Exception{
@@ -104,9 +104,24 @@ public class HostLifecycleTest {
     check(managers.getFirst().listeners.isEmpty(),"degraded stop removes the settings listener");
     events.clear();registrar.rejectPainter=false;
     try{plugin.start();plugin.start();}finally{plugin.stop();plugin.stop();}
-    check(events.equals(List.of("+artwork","+cover","+painter","-painter","-cover","-artwork")),"one registration per hook on retry");
+    var lifecycle=List.of("+artwork","+cover","+painter","-painter","-cover","-artwork");
+    check(events.equals(lifecycle),"one registration per hook on retry");
+    for(int i=0;i<50;i++){
+     events.clear();
+     plugin.start();
+     try{
+      check(field(plugin,"signatures").get(plugin)!=null&&field(plugin,"sourceObserver").get(plugin)!=null,
+          "fresh artwork services and source observer");
+     }catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+     finally{plugin.stop();}
+     try{
+      check(field(plugin,"signatures").get(plugin)==null&&field(plugin,"sourceObserver").get(plugin)==null,
+          "release signature service and source observer at each stop");
+     }catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+     check(events.equals(lifecycle),"balanced hook handles on every cycle");
+    }
    });
-   check(managers.size()==2&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"both settings lifetimes released");
+   check(managers.size()==52&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"all settings lifetimes released");
   }finally{
    WorkshopApi.Companion.instance=previous;
    ((ExecutorService)field(plugin,"logWriter").get(plugin)).submit(()->{}).get(5,TimeUnit.SECONDS);
@@ -123,6 +138,6 @@ public class HostLifecycleTest {
   }finally{
    try(var paths=Files.walk(dir)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
   }
-  System.out.println("PASS partial listener registration rollback, cleanup error preservation, normal re-registration and isolated native disposal");
+  System.out.println("PASS partial listener registration rollback, cleanup error preservation, normal re-registration, isolated native disposal and 50 enable/disable cycles");
  }
 }

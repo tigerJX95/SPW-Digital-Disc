@@ -4,20 +4,20 @@
 
 Adds a digital CD presentation to Salt Player (SPW), with a complete album cover and a CD extending from its right side.
 
-## v1.19.0 · Host compatibility and disc animation fixes
+## v1.20.0 · Album logos and artist signatures
 
-- **Host compatibility.** Changes in SPW 1.20.0 on Windows Steam caused the previous plugin to fail its host checks. This release supports the updated interfaces and retains the SPW 1.19.0 and 1.19.3 profiles. Independent settings remain available if rendering cannot attach.
-- **Previously fixed symptoms.** Opening the display during a track change could briefly show the outgoing cover. Retracting the disc could shrink the cover too far before it jumped back to the left. Both fixes cover cases where the native cover is still transitioning.
-- **Newly diagnosed defects.** Fixes the disc jumping forward after a delayed frame and a clipped left border on Reset to Default. The animation jump also reproduces with the v1.18.0 timing logic.
-- **Display improvements.** Disc settings dialogs fit the available screen area, and long album and artist names scroll into view. Downsampling preserves more detail in the lettering on the open-reel hub.
+- Choose Classic Slide or Rolling Ejection in the plugin settings. Rolling Ejection restores the original artwork orientation when the disc docks. Delayed frames during retraction have bounded travel and rotation. Classic Slide is the default and replaces saved Perspective Ejection selections.
+- Use `album-logo.png` or `专辑标志.png` for an album-wide logo, or match a PNG to the artist of a song or CUE track. Use transparent backgrounds for logos and signatures. See the [cover signature guide](COVER_SIGNATURE.md#english) for lookup and display options.
+- Signatures and album logos reveal after the secondary view settles each time it opens. Shared artwork stays on the cover during track changes within the album. Fixes a one-frame disappearance of the logo or signature during track changes. Visible signatures and logos fade out when returning to the primary view.
+- Fixes an intermittent jump in cover position or size at the end of the return animation. The plugin draws and aligns the final frame before the player's native cover takes over.
+- Shares local artwork reads across framing, disc artwork, and signatures. Track changes can cancel obsolete signature work, and cover disposal errors no longer block native rendering.
+- Supports SPW 1.20.0 on Windows Steam and retains the SPW 1.19.0 and 1.19.3 compatibility profiles.
 
-[Release notes](CHANGELOG.md) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
+[Release notes](CHANGELOG.md) (Chinese) · [Transition styles](TRANSITION_STYLES.md#english) · [Cover signature settings](COVER_SIGNATURE.md#english) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
 
 ## Roadmap
 
-v1.20.0 focuses on architecture and long-running stability, with clearer boundaries between host interfaces, artwork caches and animation state. The plan is to raise the minimum host version to SPW 1.20.0 once all supported channels offer SPW 1.20.x and compatibility is confirmed.
-
-Later work will add adjustable zoom for the secondary display, optional integration with SPW Music Wallpaper, and a turntable display with a tonearm.
+The roadmap includes adjustable zoom for the secondary display, optional integration with SPW Music Wallpaper, and a turntable display with a tonearm. The minimum host version will be reviewed once SPW 1.20.x is available and compatible across all supported channels.
 
 ## Background
 
@@ -44,7 +44,7 @@ I wanted to bring this digital record experience to Salt Player: enjoying the co
 - **Disc exposure setting**: open SPW Digital Disc settings in the plugin manager and adjust 0–100. Default 50 preserves the existing view; 100 shows the full disc. The host saves the value. The group fits the window, and cover-only mode returns without a retract delay.
 - **Cross-album disc cache**: keeps up to 4 custom images under a combined 32 MiB normalized-pixel budget, including the active image. Least recently used entries are evicted. Candidate priority, file size, modification time and available file identity are checked before reuse; changed or deleted files are invalidated. Disabling the plugin or clearing current media releases the cache. Generated cover discs continue to use the host’s valid cover result.
 - **Playback-linked rotation**: enable “Rotate while playing” to start gently over about 240 ms after ejection, then rotate once every 20 seconds at Standard speed. Pause and retraction freeze the angle; resume starts gently from that angle. Off by default; the cover stays still.
-- **Page animations.** The cover moves toward the center while enlarging, then the CD slides out. Clicking the combined display retracts the CD, with the cover shrinking back to its original position as the disc finishes retracting. The reflection and click target follow the animation. The cover keeps its size on track changes, and rapid changes replay the eject animation for the last selection once it settles. With CUE for Salt Player v0.6.0 enabled, switching tracks within the same audio file also replays the eject animation.
+- **Page animations.** The transition style controls how the cover and disc enter and exit the secondary display. After rapid track changes, ejection plays for the final selection once it settles. With CUE for Salt Player v0.6.0 enabled, switching tracks within the same audio file also replays the eject animation.
 - **Combined reflection**: the cover and CD have a short reflection that fades downward.
 - Artwork on local disks and accessible network shares is read only. Generated artwork is kept in memory for display.
 
@@ -56,13 +56,15 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 
 This release supports SPW 1.20.0 on Windows Steam and retains the profiles for SPW 1.19.0 and 1.19.3 during the transition. Earlier compatibility records by platform are available in the [version history](CHANGELOG_HISTORY.md).
 
-1. Download the plugin from [GitHub Releases](https://github.com/tigerJX95/SPW-Digital-Disc/releases). If you use the ZIP package, extract `SPW_Digital_Disc_v1.19.0.spmod` first.
+If the Microsoft Store edition is still on SPW 1.19.3, avoid opening a shared music library that SPW 1.20.0 on Steam has already upgraded. The older player may report a missing `36 → 35` database migration at startup.
+
+1. Have `SPW_Digital_Disc_v1.20.0.spmod` ready to import.
 2. In SPW's plugin manager, use the local plugin import option to select the `.spmod` file.
 3. Grant `class-transform` and `library-read` when prompted, enable the plugin, and restart SPW.
 4. Play a song from the local machine or an accessible network share. Click the bottom playback bar to open the primary detail page, then click the album cover to open the secondary display page.
 5. On the secondary page, click the cover or CD to return. The cover starts shrinking back to its original position as the disc finishes retracting. You can also return during enlargement or ejection. Repeated clicks are handled once.
 
-With regular frame updates, ejection takes about 700 ms at Standard speed. Delayed frames extend that time because the disc resumes from its last visible position. Returning from a fully open disc takes about 650 ms, with the cover shrinking and sliding back over the last 230 ms. In cover-only mode, the return takes about 180 ms. If changing the window or another event makes the original position unavailable, the display returns after disc retraction. Returning during ejection preserves the current pose and brakes for up to about 80 ms before retracting.
+At Standard speed with regular frame updates, Classic Slide ejection takes about 700 ms. Delayed frames extend that time because the disc resumes from its last visible position. Returning from a fully open disc takes about 650 ms, with the cover shrinking and sliding back over the last 230 ms. In cover-only mode, the return takes about 180 ms. If changing the window or another event makes the original position unavailable, the display returns after disc retraction. Returning during ejection preserves the current pose and brakes for up to about 80 ms before retracting.
 
 After a track change, the plugin waits for a selection-stability interval of about 280 ms and for the cover and disc lookup to be ready before ejecting the disc. Further track changes during this interval replace the pending request; intermediate songs are not replayed in sequence. Once a cover source takes over, old nodes from that transition cannot overwrite it. When the page is collapsed to the playback bar and reopened, the plugin waits until the host has fully expanded before replaying the cover-first entry and disc eject animations. The expansion process does not consume the disc animation's time.
 
@@ -252,7 +254,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.19.0.spmod
+SPW_Digital_Disc_v1.20.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.

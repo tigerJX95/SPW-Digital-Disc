@@ -6,7 +6,13 @@ import androidx.compose.ui.geometry.Rect;
 record CoverHandoff(float scale) {
  private static final float NATIVE_SMALL_COVER_CORNER_DP=12f;
  static final CoverHandoff FALLBACK=new CoverHandoff(DiscTransition.COVER_START_SCALE);
- record Translation(float x,float y) {}
+ record Translation(float x,float y) {
+  private static final Translation ZERO=new Translation(0,0);
+  boolean closeTo(Translation other){
+   return other!=null&&Math.abs(x-other.x)<=.75f&&Math.abs(y-other.y)<=.75f;
+  }
+ }
+ record ReturnFrame(ReturnAdjustment adjustment,Translation offset) {}
  record ReturnAdjustment(float x,float y,float sideDelta) {
   static final ReturnAdjustment ZERO=new ReturnAdjustment(0,0,0);
   boolean closeTo(ReturnAdjustment other){
@@ -89,6 +95,11 @@ record CoverHandoff(float scale) {
   float x=centerX(bounds)-Math.round(plan.left())-plan.width()*.5f;
   float y=centerY(bounds)-Math.round(plan.top())-plan.side()*.5f;
   return new Translation(x,y);
+ }
+
+ static Translation translationAt(Translation origin,ReturnAdjustment adjustment,float remaining){
+  return origin==null||remaining<=0?Translation.ZERO:
+      new Translation((origin.x()+adjustment.x())*remaining,(origin.y()+adjustment.y())*remaining);
  }
 
  static CoverHandoff from(Rect nativeBounds,float side,float aspect){

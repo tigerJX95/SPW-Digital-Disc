@@ -52,6 +52,7 @@ public class RotationSettingsTest {
   var values=new ArrayList<DiscSettings.Values>();
   try(var settings=new DiscSettings(manager,values::add)){
    check(!values.getLast().rotate(),"old profile rotation off");
+   check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,"old profile keeps classic motion");
    check(settings.appearance().equals(new DiscSettings.Appearance(DiscSettings.Style.CD,DiscSettings.VinylColor.BLUE)),"fresh profile defaults to CD with ocean blue available");
    helper.set(DiscSettings.ROTATE_KEY,true);manager.fire();DiscSettingsTest.flush();
    check(values.getLast().equals(new DiscSettings.Values(50,false,true,false)),"rotation independent of amount and front");
@@ -62,6 +63,9 @@ public class RotationSettingsTest {
    helper.set(DiscSettings.MOTION_SPEED_KEY,"FAST");helper.set(DiscSettings.ROTATION_SPEED_KEY,"SLOW");
    manager.fire();DiscSettingsTest.flush();
    check(values.getLast().equals(new DiscSettings.Values(100,true,true,true,DiscSpeed.FAST,DiscSpeed.SLOW)),"independent speed selections");
+   helper.set(DiscSettings.MOTION_STYLE_KEY,"ROLLING");manager.fire();DiscSettingsTest.flush();
+   check(values.getLast().motionStyle()==DiscMotionStyle.ROLLING&&values.getLast().motionSpeed()==DiscSpeed.FAST,
+       "motion style is independent of timing and rotation preferences");
    helper.set(DiscSettings.VINYL_COLOR_KEY,"BLUE");manager.fire();DiscSettingsTest.flush();
    check(settings.appearance().equals(new DiscSettings.Appearance(DiscSettings.Style.COLORED_VINYL,DiscSettings.VinylColor.BLUE)),"legacy blue vinyl migrates");
    check(settings.saveAppearance(new DiscSettings.Appearance(DiscSettings.Style.BLACK_VINYL,DiscSettings.VinylColor.PINK)),"save style and remembered color");
@@ -71,16 +75,37 @@ public class RotationSettingsTest {
   }
   try(var settings=new DiscSettings(new DiscSettingsTest.Manager(file,DiscSettingsTest.helper(file)),values::add)){
    check(settings.appearance().equals(new DiscSettings.Appearance(DiscSettings.Style.BLACK_VINYL,DiscSettings.VinylColor.PINK))
-     &&values.getLast().motionSpeed()==DiscSpeed.FAST&&values.getLast().rotationSpeed()==DiscSpeed.SLOW,"restart restores color, both speeds and vinyl");
+     &&values.getLast().motionSpeed()==DiscSpeed.FAST&&values.getLast().rotationSpeed()==DiscSpeed.SLOW
+     &&values.getLast().motionStyle()==DiscMotionStyle.ROLLING,"restart restores appearance, style and both speeds");
   }
   Files.delete(file.resolveSibling(DiscSettings.APPEARANCE_CONFIG));
   var invalid=DiscSettingsTest.helper(file);
   invalid.set(DiscSettings.STYLE_KEY,"bad");
+  invalid.set(DiscSettings.MOTION_STYLE_KEY,"FLIP");
   invalid.set(DiscSettings.VINYL_COLOR_KEY,"INVALID");
-  try(var settings=new DiscSettings(new DiscSettingsTest.Manager(file,invalid),values::add)){
+  var invalidManager=new DiscSettingsTest.Manager(file,invalid);
+  try(var settings=new DiscSettings(invalidManager,values::add)){
    check(values.getLast().vinyl()&&values.getLast().vinylColor()==DiscSettings.VinylColor.BLACK,"invalid color preserves black vinyl fallback");
+   check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,"retired flip preference falls back to classic");
+   for(String retired:new String[]{"SPATIAL","CINEMATIC","PERSPECTIVE"}){
+    invalid.set(DiscSettings.MOTION_STYLE_KEY,"ROLLING");invalidManager.fire();DiscSettingsTest.flush();
+    check(values.getLast().motionStyle()==DiscMotionStyle.ROLLING,"valid rolling preference applies");
+    invalid.set(DiscSettings.MOTION_STYLE_KEY,retired);invalidManager.fire();DiscSettingsTest.flush();
+    check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,retired+" preference falls back to classic");
+   }
    check(DiscSettingsTest.helper(file.resolveSibling(DiscSettings.APPEARANCE_CONFIG))
        .get(DiscSettings.STYLE_KEY,"").equals("BLACK_VINYL:BLUE"),"legacy vinyl is migrated to separate storage");
+  }
+  Path retiredFile=Files.createTempDirectory("disc-retired-motion").resolve("config.json");
+  var retiredConfig=DiscSettingsTest.helper(retiredFile);
+  retiredConfig.set(DiscSettings.MOTION_STYLE_KEY,"PERSPECTIVE");
+  retiredConfig.set(DiscExposure.KEY,35f);
+  check(retiredConfig.save(),"save the retired perspective selection");
+  try(var settings=new DiscSettings(new DiscSettingsTest.Manager(retiredFile,retiredConfig),values::add)){
+   check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC&&values.getLast().amount()==35,
+       "upgrading a perspective selection uses classic while retaining exposure");
+   check(DiscSettingsTest.helper(retiredFile).get(DiscSettings.MOTION_STYLE_KEY,"").equals("CLASSIC"),
+       "native preferences show the migrated value after reload");
   }
   Files.delete(file.resolveSibling(DiscSettings.APPEARANCE_CONFIG));
   invalid.set(DiscSettings.VINYL_KEY,false);

@@ -86,7 +86,7 @@ public class LocalDiscServiceTest {
   checkPollCannotRewindRequest(track.toString(),track2.toString());
   service.close();for(Asset a:decoded)check(a.closed==1,"each retired asset closed exactly once");
   byte[] bomb=png(0xff000000);bomb[16]=0x7f;bomb[17]=(byte)0xff;bomb[18]=(byte)0xff;bomb[19]=(byte)0xff;
-  try{LocalDiscService.dimensions(bomb);throw new AssertionError("oversized PNG accepted");}catch(IOException expected){}
+  try{DiscArtwork.dimensions(bomb);throw new AssertionError("oversized PNG accepted");}catch(IOException expected){}
   // Slow decoding must not publish an old song after the playback source changes.
   song.set(track2.toString());CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);AtomicReference<Asset> raced=new AtomicReference<>();
   var race=new LocalDiscService<Asset>(song::get,(bytes,w,h)->{Asset a=new Asset(bytes);raced.set(a);entered.countDown();if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("release timeout");return a;},()->{},s->{});

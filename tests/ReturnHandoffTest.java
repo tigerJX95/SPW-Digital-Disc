@@ -46,7 +46,68 @@ public class ReturnHandoffTest {
   advance.invoke(frame,T+1_645_000_000L);check(n.get()==1&&motion.finished(),"production clock performs early pixel-bounded handoff");
   var pose=(MutableState<?>)field(type,"pose").get(frame);check(pose.getValue().equals(motion.pose()),"published pose agrees with completion");
   checkCoverReturn(type,frame,motion,pose,advance);
+  checkRollingReturn(type,frame,motion,advance);
   System.out.println("PASS subpixel bounds across five window widths, exact once navigation, invalid geometry fallback, interrupted brake, cancellation and actual Frame clock");
+ }
+
+ @SuppressWarnings("unchecked")
+ static void checkRollingReturn(Class<?> type,Object frame,DiscTransition motion,Method advance)throws Exception{
+  var widget=field(type,"widgetRoot");
+  var coordinates=(androidx.compose.ui.layout.LayoutCoordinates)Proxy.newProxyInstance(
+      type.getClassLoader(),new Class<?>[]{androidx.compose.ui.layout.LayoutCoordinates.class},(proxy,method,args)->{
+       if(method.getName().equals("isAttached"))return true;
+       throw new AssertionError(method);
+      });
+  widget.set(frame,coordinates);
+  ((MutableState<Object>)field(type,"passPainter").get(frame)).setValue(new Object());
+  var pose=(MutableState<DiscTransition.Pose>)field(type,"pose").get(frame);
+  var painted=field(type,"drawnEntryPose");
+  long start=T+1_000_000_000L,now=start;
+  motion.setStyle(DiscMotionStyle.ROLLING);
+  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  pose.setValue(motion.pose());painted.set(frame,motion.pose());
+  var calls=new AtomicInteger();
+  motion.close(start,calls::incrementAndGet,true,true);
+  var unpaced=opened();
+  unpaced.close(start,()->{},true,true);
+  for(int i=0;i<13;i++){
+   now+=16_000_000L;
+   advance.invoke(frame,now);unpaced.tick(now);
+   check(motion.pose().equals(unpaced.pose()),"normal paced rolling returns use the same pose and timing");
+   painted.set(frame,motion.pose());
+  }
+  var before=motion.pose();
+  now+=72_000_000L;
+  advance.invoke(frame,now);unpaced.tick(now);
+  float pacedDegrees=180*(before.exposed()-motion.pose().exposed());
+  float unpacedDegrees=180*(before.exposed()-unpaced.pose().exposed());
+  check(unpacedDegrees>45&&pacedDegrees>0&&pacedDegrees<18,
+       "coalesced rolling frame bounds both translation and angular displacement");
+  var queued=motion.pose();
+  advance.invoke(frame,now+=16_000_000L);
+  check(motion.pose().equals(queued),"a queued pose is held until the Canvas paints it");
+  painted.set(frame,queued);
+  advance.invoke(frame,now+=16_000_000L);
+  check(motion.pose().exposed()<queued.exposed(),"the next rendered frame resumes retraction smoothly");
+  for(int i=0;i<60&&motion.closing();i++){
+   painted.set(frame,motion.pose());
+   advance.invoke(frame,now+=16_000_000L);
+  }
+  check(motion.finished()&&calls.get()==1,"paced rolling return completes once after drawing resumes");
+
+  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  pose.setValue(motion.pose());painted.set(frame,null);now=start;
+  motion.close(start,calls::incrementAndGet,true,true);
+  for(int i=0;i<60&&motion.closing();i++)advance.invoke(frame,now+=16_000_000L);
+  check(motion.finished()&&calls.get()==2,"an attached Canvas without paints cannot prevent return");
+
+  widget.set(frame,null);
+  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  motion.close(start,calls::incrementAndGet,true,true);
+  advance.invoke(frame,start+650_000_000L);
+  check(motion.finished()&&calls.get()==3,"a detached Canvas finishes using elapsed time");
+  System.out.printf("PASS rolling return after 72 ms gap: %.1f° paced, %.1f° unpaced; normal, queued and unavailable draws%n",
+      pacedDegrees,unpacedDegrees);
  }
 
  static void checkCoverReturn(Class<?> type,Object frame,DiscTransition motion,

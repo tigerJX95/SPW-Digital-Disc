@@ -15,6 +15,7 @@ final class DiscSettings implements AutoCloseable {
  static final String APPEARANCE_CONFIG="disc_appearance.json";
  static final String VINYL_COLOR_KEY="disc_vinyl_color";
  static final String MOTION_SPEED_KEY="disc_motion_speed";
+ static final String MOTION_STYLE_KEY="disc_motion_style";
  static final String TRIM_COVER_KEY="cover_white_border_mode";
  static final String COVER_FRAMING_KEY="cover_framing";
  static final String LEGACY_TRIM_COVER_KEY="trim_cover_white_borders";
@@ -167,9 +168,9 @@ final class DiscSettings implements AutoCloseable {
  record CoverFraming(CoverWhiteBorders.Mode mode,Map<AlbumKey,AlbumFraming> albums,Map<String,FramingChoice> presets){
   AlbumFraming forAlbum(AlbumKey album){return album==null?AlbumFraming.FOLLOW:albums.getOrDefault(album,AlbumFraming.FOLLOW);}
  }
- record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,List<String> localNames,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings){
+ record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,List<String> localNames,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings,DiscMotionStyle motionStyle){
   Values(int amount,boolean front,boolean rotate,boolean vinyl,DiscSpeed motionSpeed,DiscSpeed rotationSpeed){
-   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of());
+   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC);
   }
   Values(int amount,boolean front,boolean rotate,boolean vinyl){this(amount,front,rotate,vinyl,DiscSpeed.STANDARD,DiscSpeed.STANDARD);}
   Appearance appearanceFor(AlbumKey album){return album==null?appearance:albumStyles.getOrDefault(album,appearance);}
@@ -210,6 +211,7 @@ final class DiscSettings implements AutoCloseable {
   try{
    appearanceConfig=manager.getConfig(APPEARANCE_CONFIG);
    var runtimeConfig=manager.getConfig("config.json");
+   migrateMotionStyle(runtimeConfig);
    migrateAppearance(runtimeConfig);
    albumStyles=readAlbumStyles();
    coverFraming=readCoverFraming();
@@ -235,7 +237,7 @@ final class DiscSettings implements AutoCloseable {
   catch(RuntimeException invalid){rotate=false;}
   var framing=coverFraming;
   var mode=framing.mode()==null?trimCover(config):framing.mode();
-  return new Values(amount,front,rotate,appearance(config),speed(config,MOTION_SPEED_KEY),speed(config,ROTATION_SPEED_KEY),localOrder,mode,albumStyles,framing.albums());
+  return new Values(amount,front,rotate,appearance(config),speed(config,MOTION_SPEED_KEY),speed(config,ROTATION_SPEED_KEY),localOrder,mode,albumStyles,framing.albums(),motionStyle(config));
  }
  static CoverWhiteBorders.Mode trimCover(ConfigHelper config){
   try{
@@ -468,6 +470,18 @@ final class DiscSettings implements AutoCloseable {
  private static DiscSpeed speed(ConfigHelper config,String key){
   try{return DiscSpeed.valueOf(config.get(key,DiscSpeed.STANDARD.name()));}
   catch(RuntimeException invalid){return DiscSpeed.STANDARD;}
+ }
+ private static DiscMotionStyle motionStyle(ConfigHelper config){
+  try{return DiscMotionStyle.valueOf(config.get(MOTION_STYLE_KEY,DiscMotionStyle.CLASSIC.name()));}
+  catch(RuntimeException invalid){return DiscMotionStyle.CLASSIC;}
+ }
+ private static void migrateMotionStyle(ConfigHelper config){
+  try{
+   if("PERSPECTIVE".equals(config.get(MOTION_STYLE_KEY,""))){
+    config.set(MOTION_STYLE_KEY,DiscMotionStyle.CLASSIC.name());
+    config.save();
+   }
+  }catch(RuntimeException unavailable){ /* The runtime reader still defaults to Classic Slide. */ }
  }
  private void publish(Values value){
   displayed=value;

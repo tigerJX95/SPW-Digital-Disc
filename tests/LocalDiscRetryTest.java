@@ -51,7 +51,7 @@ public class LocalDiscRetryTest {
     clock.addAndGet(4*SECOND);service.poll();check(calls.get()==1,"unchanged transient failure is throttled");
     clock.addAndGet(SECOND);service.poll();check(calls.get()==2&&LocalDiscServiceTest.get(service,song)!=null,"unchanged file recovers automatically after transient decoder failure");
    }
-   try(RandomAccessFile file=new RandomAccessFile(primary.toFile(),"rw")){file.setLength((long)LocalDiscService.MAX_BYTES+1);}
+   try(RandomAccessFile file=new RandomAccessFile(primary.toFile(),"rw")){file.setLength((long)DiscArtwork.MAX_BYTES+1);}
    Files.write(fallback,green);clock.set(50*SECOND);calls.set(0);errors.clear();
    try(var service=new LocalDiscService<LocalDiscServiceTest.Asset>(() -> song,(bytes,w,h)->{
     calls.incrementAndGet();return new LocalDiscServiceTest.Asset(bytes);

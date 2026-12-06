@@ -45,6 +45,9 @@ final class DiscImage implements LocalDiscService.Pixels {
  private static DiscImage decode(DiscArtwork artwork,byte[] bytes,int width,int height)throws Exception{
   var prepared=artwork.prepare(bytes,width,height);
   try{bytes=DiscArtwork.pixels(prepared);width=height=prepared.getWidth();}finally{prepared.flush();}
+  return fromPixels(bytes,width,height);
+ }
+ static DiscImage fromPixels(byte[] bytes,int width,int height){
   Bitmap bitmap=null;
   try{
    bitmap=new Bitmap();
@@ -73,6 +76,16 @@ final class DiscImage implements LocalDiscService.Pixels {
  Image snapshot(){return Image.Companion.makeFromBitmap(nativeBitmap);}
  @Override public long pixelBytes(){return 4L*width*height;}
  float aspect(){return (float)width/height;}
+ int colorAt(float x,float y,CoverWhiteBorders.Bounds crop){
+  int startX=crop==null?0:crop.x(),startY=crop==null?0:crop.y();
+  int w=crop==null?width:crop.width(),h=crop==null?height:crop.height();
+  return nativeBitmap.getColor(startX+Math.clamp((int)(x*w),0,w-1),
+      startY+Math.clamp((int)(y*h),0,h-1));
+ }
+ void drawOverlay(DrawScope scope,CoverSignature.Placement at,float alpha)throws Exception{
+  DRAW_IMAGE.invoke(scope,bitmap,0L,pack(width,height),pack(Math.round(at.x()),Math.round(at.y())),
+      pack(Math.max(1,Math.round(at.width())),Math.max(1,Math.round(at.height()))),alpha,Fill.INSTANCE,null,3);
+ }
  CoverWhiteBorders.Bounds labelBounds(VinylLabelFraming.Crop crop){return crop.pixels(width,height);}
  java.awt.image.BufferedImage labelPreview(){return labelPreview(nativeBitmap);}
  static java.awt.image.BufferedImage labelPreview(Bitmap bitmap){

@@ -5,6 +5,21 @@
       "config": "config.json",
       "preferences": [
         {
+          "type": "list",
+          "key": "disc_motion_style",
+          "title": "动画样式",
+          "summary": "选择二级展示页的出碟与收回效果。返回后重新打开二级展示页生效。",
+          "entries": [
+            "经典平移",
+            "滚动出碟"
+          ],
+          "entry_values": [
+            "CLASSIC",
+            "ROLLING"
+          ],
+          "default_value": "CLASSIC"
+        },
+        {
           "type": "seekbar",
           "key": "disc_exposure",
           "title": "出碟量",

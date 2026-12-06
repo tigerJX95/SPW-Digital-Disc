@@ -27,7 +27,7 @@ subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', clas
                 '-d', str(output), *map(str, sorted(root.glob('tests/*.java')))], check=True)
 classpath = os.pathsep.join(map(str, [output, classes, host]))
 tests = [
-    'FirstRevealPreparationTest', 'EntryTimingTest', 'CoverHandoffTest', 'CoverHoverTest', 'ReelEntryRasterTest', 'DiscSurfaceFailureTest', 'CoverAvailabilityTest', 'BlankDiscTest', 'CoverSelectionTest', 'CoverRecoveryTest', 'DiscTransitionTest', 'TrackEntryGateTest', 'GeneratedDiscFinishTest',
+    'CoverSignatureTest', 'CoverSignatureFadeTest', 'FirstRevealPreparationTest', 'EntryTimingTest', 'CoverHandoffTest', 'CoverHoverTest', 'ReelEntryRasterTest', 'DiscSurfaceFailureTest', 'CoverAvailabilityTest', 'BlankDiscTest', 'CoverSelectionTest', 'CoverRecoveryTest', 'DiscTransitionTest', 'DiscMotionStyleTest', 'TrackEntryGateTest', 'GeneratedDiscFinishTest',
     'LocalDiscServiceTest', 'LocalDiscFixTest', 'DiscArtworkTest', 'HighResolutionArtworkTest', 'ReturnHandoffTest', 'CrossAlbumCacheTest', 'DiscGenerationTest', 'LocalDiscReuseTest', 'LocalDiscRetryTest',
     'ProductionResumeTest', 'ProductionLayoutRecoveryTest', 'ObservableHandoffTest', 'ProductionRotationHandoffTest',
     'HostEntryTest', 'HostImageDrawTest', 'RootRasterTest', 'VinylRendererTest', 'VinylLabelFramingTest', 'CoverDiscTest',

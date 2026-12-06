@@ -10,11 +10,13 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "io.github.tigerjx95.spwcdprobe"
 TESTS = (
     "DiscTransitionTest",
+    "DiscMotionStyleTest",
     "RevealCycleTest",
     "TrackEntryGateTest",
     "DiscRotationTest",
     "CoverSelectionTest",
     "CoverHoverTest",
+    "CoverSignatureFadeTest",
     "CoverRecoveryTest",
     "VinylLabelFramingTest",
     "DiscArtworkTest",

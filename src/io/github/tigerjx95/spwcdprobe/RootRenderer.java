@@ -21,6 +21,7 @@ final class RootRenderer {
  interface Source {
   void draw(DrawScope scope,float width,float height)throws Exception;
   default boolean blankDisc(){return false;}
+  default void drawSleeveOverlay(DrawScope scope,float width,float height){}
   default FramedArtwork vinylLabel(){return null;}
   default FramedArtwork discArtwork(){return null;}
  }
@@ -1005,6 +1006,7 @@ final class RootRenderer {
     if(radius>0)CLIP.invoke(canvas,coverLayer.outline(paths,width,height,radius),1);
    }
    source.draw(scope,width,height);
+   source.drawSleeveOverlay(scope,width,height);
   }finally{canvas.restore();}
  }
  static long pack(float x,float y){return ((long)Float.floatToRawIntBits(x)<<32)|(Float.floatToRawIntBits(y)&0xffffffffL);}

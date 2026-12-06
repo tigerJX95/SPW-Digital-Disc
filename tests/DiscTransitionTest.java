@@ -63,6 +63,20 @@ public class DiscTransitionTest {
    m.tick(mid+1_000_000L);check(m.pose().exposed()>before.exposed(),"interrupted motion brakes smoothly");
    m.tick(mid+2_000_000_000L);check(calls.get()==beforeBoundaryReturn+2,"interrupted return completes once");
   }
+  for(boolean visibleDisc:new boolean[]{false,true}){
+   m.enter();m.ready(t);m.tick(t+2_000_000_000L);
+   if(visibleDisc)m.trackChanged();
+   long back=t+2_100_000_000L,duration=CoverSignatureFade.RETURN_DURATION_NS;
+   int before=calls.get();
+   m.close(back,calls::incrementAndGet,visibleDisc,false,duration);
+   var held=m.pose();
+   m.tick(back+duration/2);
+   check(m.closing()&&m.pose().equals(held)&&calls.get()==before,
+       "cover-only and track-wait returns retain the visible cover for the signature fade");
+   check(!m.finishSubpixelReturn(back+duration/2,500),"subpixel retraction cannot cut off the signature fade");
+   m.tick(back+duration);
+   check(m.finished()&&calls.get()==before+1,"return releases when the fade duration completes");
+  }
   System.out.println("PASS cover-first sequencing, 700ms progressive easing, monotonic retract, deferred/exactly-once return, repeated-click guard, reverse at six entry points, load wait, reset cancellation, delayed frame catchup");
  }
 }

@@ -132,6 +132,17 @@ final class EntryTimingTest {
     if(request.getValue()!=null||Math.abs(((CoverHover.Tilt)tilt.getValue()).x()-.8f)>.001f)
      throw new AssertionError("settled movement publishes the reversed pointer direction in the input callback");
 
+    var heldTilt=tilt.getValue();
+    var awaitCover=type.getDeclaredMethod("awaitCover");awaitCover.setAccessible(true);
+    awaitCover.invoke(frame);
+    motion.trackChanged();
+    timer.invoke(frame,last+ms(670));
+    if(tilt.getValue()!=heldTilt)throw new AssertionError("waiting for a track cover preserves the visible cover tilt");
+    motion.trackReady(last+ms(680));
+    timer.invoke(frame,last+ms(700));
+    if(tilt.getValue()!=heldTilt)throw new AssertionError("outgoing and incoming overlays share the held cover tilt");
+    motion.tick(last+ms(1380));
+
     var reset=type.getDeclaredMethod("resetCoverHover");reset.setAccessible(true);
     reset.invoke(frame);
     hover.bounds(0,0,400,400);
