@@ -61,6 +61,8 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 ## Rotating Disc Animation, Album Logo, Artist Signature
 https://github.com/user-attachments/assets/e3941598-958a-4aa5-a392-ae91a96079f2
 
+## Record Sleeve Animation Style
+https://github.com/user-attachments/assets/0a2ee3b3-1307-43c8-88de-8587d2932951
 
 ## Installation and use
 
