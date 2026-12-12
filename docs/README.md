@@ -60,8 +60,9 @@ https://github.com/user-attachments/assets/8a289172-d79b-4e2e-9ba2-c7dc9ee5d86c
 ## 碟片滚动动画、专辑 Logo、艺术家签名
 https://github.com/user-attachments/assets/e3941598-958a-4aa5-a392-ae91a96079f2
 
+## 唱片盒动画样式
 
-
+https://github.com/user-attachments/assets/0a2ee3b3-1307-43c8-88de-8587d2932951
 
 ## 安装与使用
 
