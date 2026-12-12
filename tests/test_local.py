@@ -10,29 +10,30 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-os.chdir(root)
 host = Path(sys.argv[1]).resolve()
+os.chdir(root)
 first_reveal_only = '--first-reveal' in sys.argv[2:]
 java_home = Path(os.environ['JAVA_HOME'])
 suffix = '.exe' if os.name == 'nt' else ''
 java = java_home / 'bin' / ('java' + suffix)
 javac = java_home / 'bin' / ('javac' + suffix)
 classes = root / 'build/classes/java/main'
-if not classes.is_dir():
+salt_classes = root / 'build/classes/kotlin/saltUi'
+if not classes.is_dir() or not salt_classes.is_dir():
     sys.exit('Build the plugin first.')
 output = root / 'build/tests'
 output.mkdir(parents=True, exist_ok=True)
-classpath = os.pathsep.join(map(str, [classes, host]))
+classpath = os.pathsep.join(map(str, [classes, salt_classes, host]))
 subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
                 '-d', str(output), *map(str, sorted(root.glob('tests/*.java')))], check=True)
-classpath = os.pathsep.join(map(str, [output, classes, host]))
+classpath = os.pathsep.join(map(str, [output, classes, salt_classes, host]))
 tests = [
     'CoverSignatureTest', 'CoverSignatureFadeTest', 'FirstRevealPreparationTest', 'EntryTimingTest', 'CoverHandoffTest', 'CoverHoverTest', 'ReelEntryRasterTest', 'DiscSurfaceFailureTest', 'CoverAvailabilityTest', 'BlankDiscTest', 'CoverSelectionTest', 'CoverRecoveryTest', 'DiscTransitionTest', 'DiscMotionStyleTest', 'TrackEntryGateTest', 'GeneratedDiscFinishTest',
     'LocalDiscServiceTest', 'LocalDiscFixTest', 'DiscArtworkTest', 'HighResolutionArtworkTest', 'ReturnHandoffTest', 'CrossAlbumCacheTest', 'DiscGenerationTest', 'LocalDiscReuseTest', 'LocalDiscRetryTest',
     'ProductionResumeTest', 'ProductionLayoutRecoveryTest', 'ObservableHandoffTest', 'ProductionRotationHandoffTest',
     'HostEntryTest', 'HostImageDrawTest', 'RootRasterTest', 'VinylRendererTest', 'VinylLabelFramingTest', 'CoverDiscTest',
     'LocalDiscRasterTest', 'DiscMotionRasterTest', 'ReflectionTest', 'RevealOrderTest',
-    'RevealCycleTest', 'DiscExposureTest', 'DiscSettingsTest', 'CoverFramingDialogTest', 'PlayingCoverPreviewTest', 'CoverPreviewShutdownTest', 'FramingAlbumLibraryTest', 'PreferenceSchemaTest', 'FrontSettingsTest', 'FrontRendererTest', 'FrontDiscMotionTest', 'DiscRotationTest', 'RotationSettingsTest', 'RotationRendererTest', 'DiscMotionContinuityTest', 'TimedDiscMotionRasterTest', 'RotationHandoffTest', 'HostCompatibilityTest', 'HostDiagnosticsTest', 'HostLifecycleTest', 'PluginSourceMetadataTest', 'HostBindingsTest', 'DynamicHostBindingsTest',
+    'RevealCycleTest', 'DiscExposureTest', 'DiscSettingsTest', 'CoverFramingDialogTest', 'PlayingCoverPreviewTest', 'CoverPreviewShutdownTest', 'FramingAlbumLibraryTest', 'PreferenceSchemaTest', 'JewelCaseBookletTest', 'JewelCaseOrbitTest', 'BookletQueueTest', 'FrontSettingsTest', 'FrontRendererTest', 'FrontDiscMotionTest', 'DiscRotationTest', 'RotationSettingsTest', 'RotationRendererTest', 'DiscMotionContinuityTest', 'TimedDiscMotionRasterTest', 'RotationHandoffTest', 'HostCompatibilityTest', 'HostDiagnosticsTest', 'HostLifecycleTest', 'CurrentPlaybackTest', 'BookletScopeTest', 'PluginSourceMetadataTest', 'HostBindingsTest', 'DynamicHostBindingsTest',
 ]
 if first_reveal_only:
     tests = ['FirstRevealPreparationTest', 'ReflectionTest', 'EntryTimingTest', 'CoverHandoffTest', 'ReelEntryRasterTest', 'VinylRendererTest']
@@ -62,13 +63,13 @@ live = root / 'build/tests-live'
 live.mkdir(parents=True, exist_ok=True)
 subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
                 '-d', str(live), *map(str, sorted(root.glob('tests/live-node-double/*.java')))], check=True)
-subprocess.run([str(java), '-Djava.awt.headless=true', '-cp', os.pathsep.join(map(str, [live, classes, host])),
+subprocess.run([str(java), '-Djava.awt.headless=true', '-cp', os.pathsep.join(map(str, [live, classes, salt_classes, host])),
                 'io.github.tigerjx95.spwcdprobe.SourceSwitchTest'], check=True)
 handoff = root / 'build/tests-handoff'
 handoff.mkdir(parents=True, exist_ok=True)
 subprocess.run([str(javac), '--release', '21', '-encoding', 'UTF-8', '-cp', classpath,
                 '-d', str(handoff), *map(str, sorted(root.glob('tests/handoff-double/*.java')))], check=True)
-subprocess.run([str(java), '-Djava.awt.headless=true', '-cp', os.pathsep.join(map(str, [handoff, classes, host])),
+subprocess.run([str(java), '-Djava.awt.headless=true', '-cp', os.pathsep.join(map(str, [handoff, classes, salt_classes, host])),
                 'io.github.tigerjx95.spwcdprobe.ContinuousCoverTest'], check=True)
 print(f'PASS: {len(tests)+3} offline regression programs. OwnedCoverTest requires a matching native Skiko backend and is not run here.')
 print('Offline scope excludes Windows SPW playback and native Skia decode.')

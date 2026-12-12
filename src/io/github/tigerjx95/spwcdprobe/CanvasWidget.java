@@ -28,22 +28,29 @@ final class CanvasWidget {
  }
  static Modifier modifier(SelfDrawLayout plan,float density,Function0<Unit> click,
      Function1<GraphicsLayerScope,Unit> layerTransform)throws Exception{
-  Modifier offset=OffsetKt.absoluteOffset(Modifier.Companion,(Density d)->{
-   try{return (IntOffset)BOX.invoke(null,((long)Math.round(plan.left())<<32)|(Math.round(plan.top())&0xffffffffL));}
-   catch(Exception e){throw new IllegalStateException(e);}
-  });
-  Modifier sized=(Modifier)SIZE.invoke(null,offset,plan.width()/density,plan.height()/density);
-  // Keep hit testing inside the transformed recording layer so the click target
-  // moves with the cover and the disc.
-  Modifier layer=GraphicsLayerModifierKt.graphicsLayer(sized,layerTransform);
+  // Keep hit testing inside the transformed recording layer.
+  Modifier layer=surface(plan,density,layerTransform);
   return (Modifier)CLICK.invoke(null,layer,null,null,true,null,null,click);
  }
- @SuppressWarnings("deprecation")
+ static Modifier surface(SelfDrawLayout plan,float density,Function1<GraphicsLayerScope,Unit> layerTransform)throws Exception{
+  return GraphicsLayerModifierKt.graphicsLayer(position(plan.left(),plan.top(),plan.width(),plan.height(),density),layerTransform);
+ }
+ static Modifier position(float x,float y,float width,float height,float density)throws Exception{
+  Modifier offset=OffsetKt.absoluteOffset(Modifier.Companion,(Density d)->{
+   try{return (IntOffset)BOX.invoke(null,((long)Math.round(x)<<32)|(Math.round(y)&0xffffffffL));}
+   catch(Exception e){throw new IllegalStateException(e);}
+  });
+  return (Modifier)SIZE.invoke(null,offset,width/density,height/density);
+ }
  static Modifier hover(Modifier modifier,LongConsumer move,Runnable leave){
+  return hover(modifier,move,()->{},leave);
+ }
+ @SuppressWarnings("deprecation")
+ static Modifier hover(Modifier modifier,LongConsumer move,Runnable enter,Runnable leave){
   // Hover is optional on a desktop host. Keep the existing clickable modifier on older clients.
   try{return PointerMoveFilter_desktopKt.pointerMoveFilter(modifier,
       point->{move.accept(point.getPackedValue());return false;},
-      ()->{leave.run();return false;},()->false);}
+      ()->{leave.run();return false;},()->{enter.run();return false;});}
   catch(LinkageError unavailable){return modifier;}
  }
  static boolean hasDrawingLayer(LayoutCoordinates coordinates){

@@ -116,7 +116,7 @@ public class ReturnHandoffTest {
   var originCtor=originField.getType().getDeclaredConstructors()[0];originCtor.setAccessible(true);
   var viewport=((MutableState<?>)field(type,"viewport").get(frame)).getValue();
   var bounds=new androidx.compose.ui.geometry.Rect(10,20,310,320);
-  originField.set(frame,originCtor.newInstance(viewport,bounds));
+  originField.set(frame,originCtor.newInstance(viewport,bounds,300L*300));
   field(type,"coverHandoff").set(frame,CoverHandoff.from(bounds,500,1));
   field(type,"suppressionApplied").setBoolean(frame,true);
   var close=type.getDeclaredMethod("closeMotion",long.class,Runnable.class,boolean.class);close.setAccessible(true);

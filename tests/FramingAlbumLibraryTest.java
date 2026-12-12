@@ -40,7 +40,40 @@ public class FramingAlbumLibraryTest {
   checkMultidiscCover();
   checkMixedTrackFolders();
   checkFilenameCaseVariants(first.key());
+  checkRearArtwork();
   System.out.println("PASS album grouping, search, bounded preview decoding, failed track lookup fallback and same-directory covers");
+ }
+ private static void checkRearArtwork()throws Exception{
+  var root=Files.createTempDirectory("spw-album-rear");
+  try{
+   var disc=Files.createDirectory(root.resolve("CD2"));
+   var other=Files.createDirectory(root.resolve("Other Album"));
+   var shared=root.resolve("Back.PNG");
+   var unavailable=root.resolve("back.jpg");
+   var local=disc.resolve("背封.jpeg");
+   var back=new BufferedImage(1500,900,BufferedImage.TYPE_INT_RGB);
+   var inset=new BufferedImage(96,72,BufferedImage.TYPE_INT_RGB);
+   try{
+    ImageIO.write(back,"png",shared.toFile());
+    ImageIO.write(inset,"jpeg",local.toFile());
+    ImageIO.write(inset,"png",other.resolve("cover.png").toFile());
+   }finally{back.flush();inset.flush();}
+   var imported=FramingAlbumLibrary.rearCover(disc);
+   check(imported!=null&&imported.getWidth()==1024&&imported.getHeight()==614
+       &&imported.getType()==BufferedImage.TYPE_INT_ARGB_PRE,"album-root back scan wins and preserves its aspect");
+   check(FramingAlbumLibrary.rearCover(other)==null,"ordinary folders do not borrow a parent back scan or use cover.png");
+   Files.delete(shared);
+   Files.write(unavailable,new byte[]{1,2,3});
+   var second=FramingAlbumLibrary.rearCover(disc);
+   check(second!=null&&second.getWidth()==96&&second.getHeight()==72,"corrupt shared file falls back to numbered disc artwork");
+   Files.delete(local);
+   check(FramingAlbumLibrary.rearCover(disc)==null,"missing, corrupt and unrelated files fall back to printed metadata");
+  }finally{
+   try(var tree=Files.walk(root)){
+    for(var path:tree.sorted(java.util.Comparator.reverseOrder()).toList())Files.delete(path);
+   }
+  }
+  System.out.println("PASS rear artwork: shared and per-disc scans, Unicode and case, bounded non-square crop-free preview, confirmed fallback");
  }
 
  private static void checkPreviewPixelLimit()throws Exception{

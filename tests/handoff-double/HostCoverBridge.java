@@ -5,12 +5,14 @@ import java.util.*;
 final class HostCoverBridge {
  record Decoded(DiscImage pixels){}
  record Image(Object painter,LayoutCoordinates coordinates,long area){}
+ static int invalidations,painterScans;
  static List<Image> nodes=List.of();
  static boolean anyPainter(LayoutCoordinates root,Object painter,java.util.function.Predicate<LayoutCoordinates> matches){
+  painterScans++;
   return images(root).stream().anyMatch(image->image.painter()==painter&&matches.test(image.coordinates()));
  }
  static List<Image> images(LayoutCoordinates root){return nodes;}
  static boolean imageReady(Object painter){return painter instanceof Decoded;}
  static DiscImage capture(Object painter){return ((Decoded)painter).pixels();}
- static void invalidate(LayoutCoordinates root){}
+ static void invalidate(LayoutCoordinates root){invalidations++;}
 }

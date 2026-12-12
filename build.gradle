@@ -9,14 +9,72 @@ version = file('plugin/MANIFEST.MF').withInputStream {
 }
 if (!version || version == 'unspecified') throw new GradleException('Missing Plugin-Version in plugin/MANIFEST.MF')
 def host = providers.gradleProperty('saltPlayerArchive')
+def kotlinVersion = '2.4.20'
+def saltUiVersion = '3.1.0'
+def composeDesktopVersion = '1.13.0'
+def saltUiDependencyDir = providers.gradleProperty('saltUiDependencyDir')
+repositories { mavenCentral() }
+configurations {
+    saltKotlinCompiler
+    saltComposeCompiler
+    // Compile against the public desktop classes. The host supplies all runtime dependencies.
+    saltUiSdk { transitive = false }
+}
 java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
 sourceSets.main.java.srcDirs = ['src']
-dependencies { compileOnly files(host) }
+dependencies {
+    compileOnly files(host)
+    if (saltUiDependencyDir.isPresent()) {
+        def jars = fileTree(saltUiDependencyDir.get()) { include '*.jar' }
+        saltKotlinCompiler jars.matching {
+            include 'kotlin-compiler-embeddable-*', 'kotlin-build-tools-api-*', 'kotlin-stdlib-*',
+                'kotlin-script-runtime-*', 'kotlin-daemon-embeddable-*', 'kotlin-reflect-*',
+                'kotlinx-coroutines-core-jvm-1.8.0.jar', 'annotations-*'
+        }
+        saltComposeCompiler files(file("${saltUiDependencyDir.get()}/kotlin-compose-compiler-plugin-embeddable-${kotlinVersion}.jar"))
+        saltUiSdk jars.matching {
+            include "salt-ui-desktop-${saltUiVersion}.jar", "*-desktop-${composeDesktopVersion}.jar", 'kotlin-stdlib-*', 'annotations-*'
+        }
+    } else {
+        saltKotlinCompiler "org.jetbrains.kotlin:kotlin-compiler-embeddable:${kotlinVersion}"
+        saltComposeCompiler("org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:${kotlinVersion}") {
+            transitive = false
+        }
+        saltUiSdk "io.github.moriafly:salt-ui-desktop:${saltUiVersion}"
+        saltUiSdk "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
+        saltUiSdk 'org.jetbrains:annotations:24.1.0'
+        def composeDesktopModules = [
+            'runtime:runtime-desktop', 'foundation:foundation-layout-desktop',
+            'ui:ui-desktop', 'ui:ui-geometry-desktop', 'ui:ui-graphics-desktop',
+            'ui:ui-text-desktop', 'ui:ui-unit-desktop', 'ui:ui-util-desktop'
+        ]
+        composeDesktopModules.each { saltUiSdk "org.jetbrains.compose.${it}:${composeDesktopVersion}" }
+    }
+}
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }
 tasks.register('verifyHost', Exec) {
     commandLine (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3'), 'scripts/verify_host.py', host.getOrElse('MISSING_HOST')
 }
-tasks.named('compileJava') { dependsOn 'verifyHost' }
+def saltClasses = layout.buildDirectory.dir('classes/kotlin/saltUi')
+def saltSources = fileTree('src/kotlin') { include '**/*.kt' }
+tasks.register('compileSaltUi', JavaExec) {
+    dependsOn 'verifyHost'
+    classpath = configurations.saltKotlinCompiler
+    mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
+    inputs.files(saltSources, configurations.saltUiSdk, configurations.saltComposeCompiler, files(host))
+    outputs.dir(saltClasses)
+    doFirst {
+        args '-no-stdlib', '-no-reflect', '-jvm-target', '21', '-module-name', 'spw_digital_disc_salt_ui',
+            "-Xplugin=${configurations.saltComposeCompiler.singleFile}",
+            '-classpath', (configurations.saltUiSdk + files(host)).asPath,
+            '-d', saltClasses.get().asFile.absolutePath
+        args saltSources.files.collect { it.absolutePath }
+    }
+}
+tasks.named('compileJava') {
+    dependsOn 'compileSaltUi'
+    classpath += files(saltClasses)
+}
 // Keep the checked-in GitHub form in sync with the installable package.
 def bugForm = layout.projectDirectory.file('.github/ISSUE_TEMPLATE/01-bug-report.yml').asFile
 def pluginVersion = version.toString()
@@ -36,6 +94,7 @@ tasks.register('plugin', Zip) {
     archiveFileName = "SPW_Digital_Disc_v${project.version}.spmod"
     destinationDirectory = layout.projectDirectory.dir('dist')
     from(layout.buildDirectory.dir('classes/java/main')) { into 'classes' }
+    from(saltClasses) { into 'classes' }
     from('plugin/MANIFEST.MF') { into 'classes/META-INF' }
     from('plugin/preference_config.json') { into 'classes' }
     from('plugin/cd-material') { into 'classes/cd-material' }

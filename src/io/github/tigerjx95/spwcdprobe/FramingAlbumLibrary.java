@@ -30,6 +30,7 @@ final class FramingAlbumLibrary {
  }
  private static final List<String> COVER_STEMS=List.of("cover","folder","front","album");
  private static final List<String> COVER_EXTENSIONS=List.of(".jpg",".jpeg",".png",".webp");
+ private static final List<String> REAR_NAMES=List.of("back.png","back.jpg","back.jpeg","背封.png","背封.jpg","背封.jpeg");
 
  record Entry(AlbumKey key,List<String> trackIds,List<String> trackPaths){
   Entry(AlbumKey key,List<String> trackIds){this(key,trackIds,List.of());}
@@ -62,10 +63,6 @@ final class FramingAlbumLibrary {
  static CompletionStage<List<Entry>> albums(){
   if(!canReadLibrary())return CompletableFuture.failedFuture(new IllegalStateException("未授予曲库读取权限"));
   return WorkshopApi.library().getAllTracks().thenApplyAsync(FramingAlbumLibrary::group);
- }
-
- static Entry playingEntry(){
-  return canReadLibrary()?entry(WorkshopApi.playback().getCurrentMediaItem()):null;
  }
 
  static Entry entry(MediaItem track){
@@ -157,6 +154,24 @@ final class FramingAlbumLibrary {
   var coverNames=new LinkedHashSet<String>();
   for(var stem:stems)for(var extension:COVER_EXTENSIONS)coverNames.add(stem+extension);
   coverNames.removeAll(LocalDiscService.DEFAULT_NAMES);
+  return findDirectoryImage(path,coverNames,size);
+ }
+
+ static BufferedImage rearCover(Path trackDirectory){
+  if(trackDirectory==null)return null;
+  BufferedImage image=null;
+  if(isDiscFolder(trackDirectory)&&trackDirectory.getParent()!=null)
+   image=findDirectoryImage(trackDirectory.getParent(),REAR_NAMES,1024);
+  if(image==null)image=findDirectoryImage(trackDirectory,REAR_NAMES,1024);
+  if(image==null)return null;
+  var prepared=new BufferedImage(image.getWidth(),image.getHeight(),BufferedImage.TYPE_INT_ARGB_PRE);
+  Graphics2D g=prepared.createGraphics();
+  try{g.drawImage(image,0,0,null);}
+  finally{g.dispose();image.flush();}
+  return prepared;
+ }
+
+ private static BufferedImage findDirectoryImage(Path path,Collection<String> coverNames,int size){
   try(var directory=AlbumArtworkDirectory.open(path)){
    var candidates=new HashMap<String,List<Path>>();
    for(var file:directory.stream()){

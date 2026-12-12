@@ -8,6 +8,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Base64;
+import java.util.function.Function;
 
 /** Observes a logical CUE segment independently of the physical audio path. */
 final class CuePlaybackTrack {
@@ -19,6 +20,38 @@ final class CuePlaybackTrack {
  private Segment cachedSegment;
 
  record Segment(long startFrame,String artist,String albumArtist){}
+
+ /** The queue can briefly report no physical item while switching CUE entries. */
+ static final class MediaHandoff<T> {
+  static final long HOLD_NS=80_000_000L;
+  private final CuePlaybackTrack cue=new CuePlaybackTrack();
+  private final Function<? super T,String> pathOf;
+  private record Last<T>(T item,String path,long seenAt){}
+  private volatile Last<T> last;
+
+  MediaHandoff(Function<? super T,String> pathOf){this.pathOf=pathOf;}
+
+  // Only the UI observers update the baseline. The drawing and image worker
+  // may read it, but a retained sample never extends the deadline.
+  T observe(T current,String marker,long now){
+   String path=path(current);
+   if(!hasPath(path))return retained(current,now);
+   if(cue.segment(path,marker,null)!=null)last=new Last<>(current,path,now);
+   else{
+    var previous=last;
+    if(previous!=null&&!previous.path().equals(path))last=null;
+   }
+   return current;
+  }
+  T visible(T current,long now){return hasPath(path(current))?current:retained(current,now);}
+  private T retained(T current,long now){
+   var previous=last;
+   return previous!=null&&now-previous.seenAt()<HOLD_NS?previous.item():current;
+  }
+  void reset(){last=null;cue.reset();}
+  private String path(T item){return item==null?null:pathOf.apply(item);}
+  private static boolean hasPath(String path){return path!=null&&!path.isBlank();}
+ }
 
  static String snapshot(){
   return property(PROPERTY);

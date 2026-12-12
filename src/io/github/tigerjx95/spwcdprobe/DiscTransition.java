@@ -4,9 +4,15 @@ package io.github.tigerjx95.spwcdprobe;
 final class DiscTransition {
  static final float COVER_START_SCALE=.94f;
  private static final long MAX_DRAW_STEP_NS=25_000_000L;
+ private static final long MAX_CASE_DRAW_STEP_NS=34_000_000L;
  private static final long RETURN_DRAW_TIMEOUT_NS=120_000_000L;
+ private static final long CASE_RETURN_OVERLAP_NS=160_000_000L;
+ static final long PLACEHOLDER_LAYOUT_WAIT_NS=100_000_000L;
  enum Phase { IDLE, WAITING, TRACK_WAIT, COVER, OPENING, OPEN, CLOSING, FINISHED }
  record Pose(float exposed,float scale,float centered) {}
+ static float coverReturnFraction(float animatedScale){
+  return Math.max(0f,Math.min(1f,(1-animatedScale)/(1-COVER_START_SCALE)));
+ }
  private Phase phase=Phase.IDLE;
  private long started,lastEntrySample,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
  private DiscSpeed speed=DiscSpeed.STANDARD;
@@ -19,6 +25,8 @@ final class DiscTransition {
  private boolean pageEntry;
  private long finishNotBefore;
  private long lastReturnSample,lastReturnPaint;
+ private long placeholderWaitStarted;
+ private boolean caseReturnStarted;
  private boolean holdingReturn;
  private float returnScale,returnCentered;
  private Runnable completion;
@@ -34,14 +42,14 @@ final class DiscTransition {
  void enterFromPlaybackBar(){enter();fromBar=true;}
  void ready(long now){if(phase==Phase.WAITING)beginEntry(now);}
  void trackChanged(){
-  if(closing()||finished())return;
+  if(closing()||finished()||style==DiscMotionStyle.JEWEL_CASE)return;
   phase=Phase.TRACK_WAIT;exposure=0;scale=1;centered=0;pageEntry=false;completion=null;
  }
  void trackReady(long now){if(phase==Phase.TRACK_WAIT)beginEntry(now);}
  private void beginEntry(long now){
   started=lastEntrySample=now;
-  coverDuration=pageEntry?speed.duration(fromBar?100_000_000L:240_000_000L):0;
-  openingDuration=speed.duration(700_000_000L);
+  coverDuration=pageEntry&&style!=DiscMotionStyle.JEWEL_CASE?speed.duration(fromBar?100_000_000L:240_000_000L):0;
+  openingDuration=speed.duration(style==DiscMotionStyle.JEWEL_CASE?820_000_000L:700_000_000L);
   phase=coverDuration>0?Phase.COVER:Phase.OPENING;
  }
  void reset(){phase=Phase.IDLE;exposure=0;scale=1;centered=0;completion=null;brakeDuration=0;brakeVelocity=0;coverReturnDuration=0;holdingReturn=false;}
@@ -58,6 +66,7 @@ final class DiscTransition {
   if(phase==Phase.CLOSING||phase==Phase.FINISHED)return;
   tick(now);
   completion=done;finishNotBefore=now+minimumDuration;holdingReturn=false;
+  placeholderWaitStarted=0;caseReturnStarted=false;
   lastReturnSample=lastReturnPaint=now;
   if((!visibleDisc&&!returnToOrigin)||phase==Phase.IDLE||phase==Phase.WAITING
       ||(phase==Phase.TRACK_WAIT&&!returnToOrigin)){
@@ -95,8 +104,12 @@ final class DiscTransition {
   // Start moving the cover while the last sliver of the disc is retracting.
   coverReturnDuration=returnToOrigin?Math.min(speed.duration(160_000_000L),duration/3):0;
   duration-=coverReturnDuration;
-  coverOverlap=returnToOrigin?Math.min(speed.duration(70_000_000L),duration/6):0;
-  returnScale=returnCentered=1;
+  boolean jewelCase=style==DiscMotionStyle.JEWEL_CASE;
+  if(jewelCase&&returnToOrigin){
+   coverOverlap=Math.min(speed.duration(CASE_RETURN_OVERLAP_NS),duration/3);
+   coverReturnDuration+=speed.duration(20_000_000L);
+  }else coverOverlap=returnToOrigin?Math.min(speed.duration(70_000_000L),duration/6):0;
+  returnScale=jewelCase?scale:1;returnCentered=1;
   phase=Phase.CLOSING;
  }
  boolean tickEntryFrame(long now,boolean previousPoseDrawn){
@@ -108,7 +121,7 @@ final class DiscTransition {
   }
   return tick(now);
  }
- boolean tickRollingReturnFrame(long now,boolean canvasVisible,boolean previousPoseDrawn){
+ boolean tickRollingReturnFrame(long now,boolean canvasVisible,boolean previousPoseDrawn,boolean waitForPlaceholder){
   if(closing()&&!holdingReturn){
    long elapsed=Math.max(0,now-lastReturnSample);
    if(previousPoseDrawn)lastReturnPaint=now;
@@ -116,10 +129,25 @@ final class DiscTransition {
     // Rotation and translation use the same visible-time sample. Keep a bounded
     // timer fallback if an attached Canvas stops acknowledging its redraws.
     boolean canAdvance=previousPoseDrawn||now-lastReturnPaint>=RETURN_DRAW_TIMEOUT_NS;
-    long visibleStep=canAdvance?Math.min(elapsed,MAX_DRAW_STEP_NS):0;
+    long maxStep=style==DiscMotionStyle.JEWEL_CASE?MAX_CASE_DRAW_STEP_NS:MAX_DRAW_STEP_NS;
+    long visibleStep=canAdvance?Math.min(elapsed,maxStep):0;
     started+=elapsed-visibleStep;
    }
    lastReturnSample=now;
+   long foldedAt=started+brakeDuration+duration;
+   if(style==DiscMotionStyle.JEWEL_CASE&&coverReturnDuration>0&&!caseReturnStarted&&now>=foldedAt-coverOverlap){
+    if(!waitForPlaceholder)caseReturnStarted=true;
+    else{
+     // Keep the hinge moving. Use only the remaining overlap once a usable
+     // slot appears, so the cover never jumps ahead to catch up.
+     coverOverlap=Math.max(0,foldedAt-now);
+     if(now>=foldedAt){
+      if(placeholderWaitStarted==0)placeholderWaitStarted=now;
+      if(now-placeholderWaitStarted<PLACEHOLDER_LAYOUT_WAIT_NS)started+=now-foldedAt;
+      else caseReturnStarted=true;
+     }
+    }
+   }
   }
   return tick(now);
  }
@@ -134,7 +162,9 @@ final class DiscTransition {
   }
   if(phase==Phase.OPENING){
    // Quintic easing keeps velocity and acceleration quiet at both endpoints.
-   float t=unit(now-started,openingDuration);exposure=smoother(t);scale=1;centered=pageEntry?1-exposure:0;
+   float t=unit(now-started,openingDuration);exposure=smoother(t);
+   scale=style==DiscMotionStyle.JEWEL_CASE?COVER_START_SCALE+(1-COVER_START_SCALE)*smoother(Math.min(1,t*2.4f)):1;
+   centered=pageEntry?1-exposure:0;
    if(t>=1){phase=Phase.OPEN;exposure=1;}
   }else if(phase==Phase.CLOSING&&holdingReturn){
    finishWhenReady(now);
@@ -152,7 +182,10 @@ final class DiscTransition {
     if(coverReturnDuration==0){
      if(t>=1)finishWhenReady(now);
     }else{
-     float cover=unit(elapsed-discEnd+coverOverlap,coverReturnDuration+coverOverlap);
+     // A longer overlap spreads the cover travel across the closing lid. The
+     // cover is already moving near its peak speed as the hinge comes to rest.
+     long shrinkDuration=coverReturnDuration+(style==DiscMotionStyle.JEWEL_CASE?coverOverlap*3/5:coverOverlap);
+     float cover=unit(elapsed-discEnd+coverOverlap,shrinkDuration);
      float shrink=smoother(cover);
      scale=returnScale+(COVER_START_SCALE-returnScale)*shrink;
      if(duration==0)centered=returnCentered+(1-returnCentered)*shrink;

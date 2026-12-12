@@ -3,7 +3,8 @@ package io.github.tigerjx95.spwcdprobe;
 /** Local, reversible disc effects for sleeve transitions. */
 enum DiscMotionStyle {
  CLASSIC,
- ROLLING;
+ ROLLING,
+ JEWEL_CASE;
 
  float roll(float progress,int amount){
   if(this!=ROLLING||amount<=0||progress>=1)return 0f;

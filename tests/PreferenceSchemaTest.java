@@ -14,7 +14,7 @@ public class PreferenceSchemaTest {
   var motionType=motion.getClass();
   check(motionType.getName().equals(TestHost.model()+"$ԩ"),"motion uses the native list model");
   check(motionType.getMethod("Ϳ").invoke(motion).equals(DiscSettings.MOTION_STYLE_KEY),"motion setting key");
-  check(motionType.getMethod("Ԫ").invoke(motion).equals(List.of("经典平移","滚动出碟")),"two available motion styles");
+  check(motionType.getMethod("Ԫ").invoke(motion).equals(List.of("经典平移","滚动出碟","唱片盒")),"available motion styles");
   check(motionType.getMethod("ԫ").invoke(motion).equals(Arrays.stream(DiscMotionStyle.values()).map(Enum::name).toList()),"motion options match runtime values");
   check(motionType.getMethod("Ԭ").invoke(motion).equals("CLASSIC"),"classic motion is the default");
   var items=preferences.subList(1,preferences.size());

@@ -73,7 +73,7 @@ public class HostDiagnosticsTest {
    check(settings.saveOrder(order),"usable local settings during degraded startup");
    check(DiscSettingsTest.helper(config.resolveSibling(DiscSettings.APPEARANCE_CONFIG))
        .get(DiscSettings.LOCAL_NAMES_KEY,"").equals(String.join(",",order)),"saved order persists");
-   if(missing.contains(PluginPermission.LIBRARY_READ))check(FramingAlbumLibrary.playingEntry()==null,"library unavailable without permission");
+   if(missing.contains(PluginPermission.LIBRARY_READ))check(!FramingAlbumLibrary.canReadLibrary(),"library unavailable without permission");
   }finally{plugin.stop();}
   check(settingsManager.listeners.isEmpty()&&settingsManager.closes==1,"degraded stop frees settings");
   var writer=(ExecutorService)field(CdPageProbePlugin.class,"logWriter").get(plugin);
@@ -95,7 +95,7 @@ public class HostDiagnosticsTest {
     startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM),"DISPLAY_UNAVAILABLE stage=permissions missing=class-transform",false);
     startup(dir,Set.of(PluginPermission.LIBRARY_READ),"DISPLAY_UNAVAILABLE stage=permissions missing=library-read",false);
     startup(dir,Set.of(PluginPermission.CLASS_TRANSFORM,PluginPermission.LIBRARY_READ),"DISPLAY_UNAVAILABLE stage=permissions missing=class-transform, library-read",false);
-    startup(dir,Set.of(),"DISPLAY_UNAVAILABLE stage=cover-status-hook cause=IllegalStateException",false);
+    startup(dir,Set.of(),"DISPLAY_UNAVAILABLE stage=cover-hook cause=IllegalStateException",false);
    }
   }finally{
    WorkshopApi.Companion.instance=previous;

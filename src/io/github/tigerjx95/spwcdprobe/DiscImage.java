@@ -27,6 +27,10 @@ final class DiscImage implements LocalDiscService.Pixels {
  private final int width,height;
  private CoverWhiteBorders.Bounds coverBounds;
  private CoverWhiteBorders.Mode coverMode;
+ private Boolean opaque;
+ private JewelCaseRenderer.SheetControls sheetControls;
+ private CoverWhiteBorders.Bounds sheetCrop;
+ private boolean sheetHasRear;
  private DiscImage(Bitmap bitmap){nativeBitmap=bitmap;this.bitmap=SkiaImageAsset_skikoKt.asComposeImageBitmap(bitmap);width=bitmap.getWidth();height=bitmap.getHeight();}
  static ImageBitmap loadResource(String path){
   try(var stream=DiscImage.class.getResourceAsStream(path)){
@@ -74,8 +78,34 @@ final class DiscImage implements LocalDiscService.Pixels {
   }finally{if(bitmap!=null)bitmap.close();}
  }
  Image snapshot(){return Image.Companion.makeFromBitmap(nativeBitmap);}
+ boolean opaqueCover(){
+  // Host captures use premultiplied alpha even for JPEGs. Inspect immutable
+  // pixels once, and only when an occlusion test is actually needed.
+  if(opaque==null){
+   try{opaque=nativeBitmap.computeIsOpaque();}
+   catch(RuntimeException|LinkageError unavailable){opaque=false;}
+  }
+  return opaque;
+ }
  @Override public long pixelBytes(){return 4L*width*height;}
  float aspect(){return (float)width/height;}
+ JewelCaseRenderer.SheetControls sheetControls(CoverWhiteBorders.Bounds crop,boolean hasRear){
+  if(sheetControls==null||hasRear!=sheetHasRear||!java.util.Objects.equals(sheetCrop,crop)){
+   // The immutable captured pixels own this small palette. A new image,
+   // a trim change or the arrival of a back scan changes the sample sites.
+   try{
+    int x=crop==null?0:crop.x(),y=crop==null?0:crop.y();
+    sheetControls=JewelCaseRenderer.SheetControls.sample(
+        crop==null?width:crop.width(),crop==null?height:crop.height(),
+        crop==null?aspect():crop.displayAspect(),hasRear,(u,v)->nativeBitmap.getColor(x+u,y+v));
+   }catch(RuntimeException|LinkageError unavailable){
+    sheetControls=JewelCaseRenderer.SheetControls.UNKNOWN;
+   }
+   sheetCrop=crop;
+   sheetHasRear=hasRear;
+  }
+  return sheetControls;
+ }
  int colorAt(float x,float y,CoverWhiteBorders.Bounds crop){
   int startX=crop==null?0:crop.x(),startY=crop==null?0:crop.y();
   int w=crop==null?width:crop.width(),h=crop==null?height:crop.height();

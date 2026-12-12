@@ -50,7 +50,28 @@ public class TrackEntryGateTest {
   check(!gate.ready("A",art,true,true,now+2),"draw-time ABA starts settle");
   check(gate.ready("A",art,true,true,now+280_000_002L),"draw-time requests cannot strand TRACK_WAIT between timer ticks");
   cueSegmentChanges();
+  cueMediaGap();
   System.out.println("PASS latest-only track entry, stable artwork, return protection and CUE segment/cross-disc transitions");
+ }
+
+ private static void cueMediaGap()throws Exception{
+  record Item(String path){}
+  String path="Album/CD1/image.wav";
+  var a=new Item(path);
+  var b=new Item("Other/b.flac");
+  var handoff=new CuePlaybackTrack.MediaHandoff<>(Item::path);
+  long t=1_000_000_000L,hold=CuePlaybackTrack.MediaHandoff.HOLD_NS;
+  check(handoff.observe(a,null,t)==a&&handoff.visible(null,t+1)==null,"ordinary playback gets no CUE hold");
+  check(handoff.observe(a,cueState(path,0),t)==a,"matching CUE marker establishes the confirmed media");
+  check(handoff.observe(a,null,t+4)==a&&handoff.observe(null,null,t+16_000_000L)==a
+      &&handoff.visible(null,t+hold-1)==a,"one missing sample retains the actual physical CUE source");
+  check(handoff.observe(null,null,t+hold)==null,"brief CUE handoff expires without extending a real stop");
+  check(handoff.observe(a,cueState(path,750),t+hold)==a,"another confirmed cue frame refreshes the baseline");
+  check(handoff.observe(b,cueState(path,750),t+hold+1)==b&&handoff.visible(null,t+hold+2)==null,
+      "a new unrelated playback item wins even if the old cue marker is still present");
+  handoff.observe(a,cueState(path,0),t+hold+3);
+  handoff.reset();
+  check(handoff.visible(null,t+hold+4)==null,"disposal drops the retained media");
  }
 
  private static void cueSegmentChanges()throws Exception{

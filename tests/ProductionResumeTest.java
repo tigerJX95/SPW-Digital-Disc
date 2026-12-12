@@ -1,6 +1,8 @@
 package io.github.tigerjx95.spwcdprobe;
 import java.util.concurrent.atomic.AtomicInteger;
 import androidx.compose.runtime.MutableState;
+import androidx.compose.ui.layout.LayoutCoordinates;
+import java.lang.reflect.Proxy;
 import com.xuncorp.spw.workshop.api.*;
 public class ProductionResumeTest {
  static void check(boolean b,String s){if(!b)throw new AssertionError(s);}
@@ -43,6 +45,44 @@ public class ProductionResumeTest {
    sync.invoke(frame,true);check(motion.pose().exposed()==half,"same-visible update does not rewind");
    sync.invoke(frame,false);now+=6_000_000_000L;
   }
+  verifyMinimize(frame,type,sync);
   System.out.println("PASS production Frame visibility lifecycle: 100 collapse/resume cycles clear stale painter/pending navigation, retain layout readiness, start new entry only once and cancel hidden callbacks");
+ }
+
+ @SuppressWarnings("unchecked")
+ private static void verifyMinimize(Object frame,Class<?> type,java.lang.reflect.Method sync)throws Exception{
+  var secondary=type.getDeclaredField("secondary");secondary.setAccessible(true);secondary.setBoolean(frame,true);
+  var nativeRoot=type.getDeclaredField("nativeRoot");nativeRoot.setAccessible(true);
+  boolean[] attached={true};
+  nativeRoot.set(frame,Proxy.newProxyInstance(type.getClassLoader(),new Class[]{LayoutCoordinates.class},(p,m,a)->attached[0]));
+  var painted=type.getDeclaredField("paintedSpinAngle");painted.setAccessible(true);
+  var hold=type.getDeclaredMethod("holdWindowPresentation",boolean.class,long.class);hold.setAccessible(true);
+  var motion=(DiscTransition)field(frame,"motion");
+  var rotation=(DiscRotation)field(frame,"rotation");
+  var pass=(MutableState<Object>)field(frame,"passPainter");
+  var angle=(MutableState<Float>)field(frame,"rotationAngle");
+  for(var style:DiscMotionStyle.values()){
+   long time=1_000_000_000L;
+   attached[0]=true;
+   sync.invoke(frame,false);sync.invoke(frame,true);
+   motion.setStyle(style);motion.ready(time);motion.tick(time+2_000_000_000L);
+   check(motion.phase()==DiscTransition.Phase.OPEN,"minimize test starts settled");
+   var passBefore=new Object();pass.setValue(passBefore);
+   rotation.reset();rotation.sample("same track",true,true,true,time);
+   angle.setValue(rotation.sample("same track",true,true,true,time+4_000_000_000L));
+   painted.set(frame,70f);
+   check((boolean)hold.invoke(frame,true,time+4_010_000_000L)&&angle.getValue()==70f,
+       "minimize holds the painted angle rather than a queued update");
+   attached[0]=false;
+   check((boolean)hold.invoke(frame,false,time+40_000_000_000L),"transient detachment holds previous scene after restore");
+   check(motion.phase()==DiscTransition.Phase.OPEN&&pass.getValue()==passBefore,"no re-eject or painter reset on minimize");
+   attached[0]=true;
+   long restore=time+40_030_000_000L;
+   check(!(boolean)hold.invoke(frame,false,restore),"reattachment releases the hold");
+   check(rotation.sample("same track",true,true,true,restore)==70f,"first restored tick preserves the painted angle");
+   float next=rotation.sample("same track",true,true,true,restore+32_000_000L);
+   check(next>=70f&&next<71f,"spin resumes without catching up hidden time");
+  }
+  System.out.println("PASS window minimize and restore preserve the drawn disc pose and painter across all three styles");
  }
 }
