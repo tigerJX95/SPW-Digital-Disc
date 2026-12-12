@@ -4,20 +4,25 @@
 
 Adds a digital CD presentation to Salt Player (SPW), with a complete album cover and a CD extending from its right side.
 
-## v1.20.0 · Album logos and artist signatures
+## v1.21.0 · Jewel Case and 360° view
 
-- Choose Classic Slide or Rolling Ejection in the plugin settings. Rolling Ejection restores the original artwork orientation when the disc docks. Delayed frames during retraction have bounded travel and rotation. Classic Slide is the default and replaces saved Perspective Ejection selections.
-- Use `album-logo.png` or `专辑标志.png` for an album-wide logo, or match a PNG to the artist of a song or CUE track. Use transparent backgrounds for logos and signatures. See the [cover signature guide](COVER_SIGNATURE.md#english) for lookup and display options.
-- Signatures and album logos reveal after the secondary view settles each time it opens. Shared artwork stays on the cover during track changes within the album. Fixes a one-frame disappearance of the logo or signature during track changes. Visible signatures and logos fade out when returning to the primary view.
-- Fixes an intermittent jump in cover position or size at the end of the return animation. The plugin draws and aligns the final frame before the player's native cover takes over.
-- Shares local artwork reads across framing, disc artwork, and signatures. Track changes can cancel obsolete signature work, and cover disposal errors no longer block native rendering.
-- Supports SPW 1.20.0 on Windows Steam and retains the SPW 1.19.0 and 1.19.3 compatibility profiles.
+Release date 2026-12-12
+
+In SPW 1.20.0, select **唱片盒** (Jewel Case) under **动画样式** (Transition style), set disc exposure above zero and reopen the secondary display. The lid opens on its hinge to reveal the track list on the left and the disc tray on the right. Click the disc or an empty area of the case to close it. Zero exposure keeps the cover-only view.
+
+- **Browse and play.** Use the lower-right arrows to turn pages. Tracks follow the original numbering on each disc. The current track is highlighted. With a compatible version of CUE for Salt Player, select a cue track to jump to its start.
+- **Playback scope.** Once the album queue is active, previous, next, automatic advance and shuffle stay within the album. Returning to the primary page restores the full library in Songs order, preserving the current position, pause state and playback mode. Without library read access the player keeps its existing queue.
+- **Rotation.** When playback rotation is on, changing tracks, cue tracks or discs within one album preserves the current angle. A different album starts upright. The angle has no effect on the audio start position.
+- **Artwork.** Use the upper-right icons to switch between the track list, front cover and available back cover. Icons and hints turn black over light areas and white over dark areas. Long titles scroll. Both spines keep mixed Chinese and English on one line and show Chinese-only titles upright.
+- **360° view.** Select **360°** above the case. The case closes and moves into position. Drag to inspect all six sides and scroll to zoom. Rotation preserves your selected zoom. Reset or return with the controls above the playback bar.
+
+Place back artwork next to the audio files. The case-insensitive search order is `back.png`, `back.jpg`, `back.jpeg`, `背封.png`, `背封.jpg`, `背封.jpeg`. For numbered folders such as `CD1` and `Disc 2`, the plugin checks the parent album folder first. The 360° view uses a default back when no image is available.
 
 [Release notes](CHANGELOG.md) (Chinese) · [Transition styles](TRANSITION_STYLES.md#english) · [Cover signature settings](COVER_SIGNATURE.md#english) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
 
 ## Roadmap
 
-The roadmap includes adjustable zoom for the secondary display, optional integration with SPW Music Wallpaper, and a turntable display with a tonearm. The minimum host version will be reviewed once SPW 1.20.x is available and compatible across all supported channels.
+Later work includes interactive opening, disc removal, booklet pages, and more packaging styles. A turntable with a tonearm, a cassette deck, and a reel-to-reel deck follow. Integration with SPW Music Wallpaper remains optional.
 
 ## Background
 
@@ -44,7 +49,7 @@ I wanted to bring this digital record experience to Salt Player: enjoying the co
 - **Disc exposure setting**: open SPW Digital Disc settings in the plugin manager and adjust 0–100. Default 50 preserves the existing view; 100 shows the full disc. The host saves the value. The group fits the window, and cover-only mode returns without a retract delay.
 - **Cross-album disc cache**: keeps up to 4 custom images under a combined 32 MiB normalized-pixel budget, including the active image. Least recently used entries are evicted. Candidate priority, file size, modification time and available file identity are checked before reuse; changed or deleted files are invalidated. Disabling the plugin or clearing current media releases the cache. Generated cover discs continue to use the host’s valid cover result.
 - **Playback-linked rotation**: enable “Rotate while playing” to start gently over about 240 ms after ejection, then rotate once every 20 seconds at Standard speed. Pause and retraction freeze the angle; resume starts gently from that angle. Off by default; the cover stays still.
-- **Page animations.** The transition style controls how the cover and disc enter and exit the secondary display. After rapid track changes, ejection plays for the final selection once it settles. With CUE for Salt Player v0.6.0 enabled, switching tracks within the same audio file also replays the eject animation.
+- **Page animations.** The transition style controls how the cover and disc enter and exit the secondary display. In Classic and Rolling modes, after rapid track changes, ejection plays for the final selection once it settles. In those two modes, CUE for Salt Player v0.6.0 can also trigger ejection between tracks in the same audio file.
 - **Combined reflection**: the cover and CD have a short reflection that fades downward.
 - Artwork on local disks and accessible network shares is read only. Generated artwork is kept in memory for display.
 
@@ -59,11 +64,11 @@ https://github.com/user-attachments/assets/e3941598-958a-4aa5-a392-ae91a96079f2
 
 ## Installation and use
 
-This release supports SPW 1.20.0 on Windows Steam and retains the profiles for SPW 1.19.0 and 1.19.3 during the transition. Earlier compatibility records by platform are available in the [version history](CHANGELOG_HISTORY.md).
+This release requires SPW 1.20.0 or later. The Windows Steam 1.20.0 host archive was verified. Earlier compatibility records by platform are available in the [version history](CHANGELOG_HISTORY.md).
 
 If the Microsoft Store edition is still on SPW 1.19.3, avoid opening a shared music library that SPW 1.20.0 on Steam has already upgraded. The older player may report a missing `36 → 35` database migration at startup.
 
-1. Have `SPW_Digital_Disc_v1.20.0.spmod` ready to import.
+1. Have `SPW_Digital_Disc_v1.21.0.spmod` ready to import.
 2. In SPW's plugin manager, use the local plugin import option to select the `.spmod` file.
 3. Grant `class-transform` and `library-read` when prompted, enable the plugin, and restart SPW.
 4. Play a song from the local machine or an accessible network share. Click the bottom playback bar to open the primary detail page, then click the album cover to open the secondary display page.
@@ -114,7 +119,7 @@ For example, to keep the white border on the large cover and show only the artwo
 > [!IMPORTANT]
 > **The audio and custom disc image must be regular files in the same folder.** The folder can be on a local drive, a mapped network drive, or an accessible UNC share. Artwork lookup skips symbolic links to either file.
 >
-> If a share responds slowly, the plugin shows the default disc after about two seconds. A successful lookup can still replace it with custom artwork for the current track.
+> Classic Slide and Rolling Ejection can show the default disc after about two seconds on a slow share. In Jewel Case mode, a previously shown custom disc stays visible during a same-folder track change. An empty tray awaits a confirmed result when changing folders.
 
 For example, use `D:\Music\Album\cd.png` alongside `D:\Music\Album\01.flac`, or `\\NAS\Music\Album\cd.png` alongside `\\NAS\Music\Album\01.flac`.
 
@@ -170,7 +175,7 @@ The disc and its reflection rotate together. With playback active, acceleration 
 
 ## Compatibility and limitations
 
-- Rendering and state verification profiles cover SPW 1.19.0, 1.19.3 and 1.20.0 on Windows Steam. The cover entry and painter are discovered dynamically. The painter keeps its normalized implementation fingerprint, and critical sheet-state, playback and artwork-loading classes keep their fingerprint checks. Settings can still open when rendering cannot attach.
+- The rendering and state verification profile covers SPW 1.20.0 on Windows Steam. The cover entry and painter are discovered dynamically. The painter keeps its normalized implementation fingerprint, and critical sheet-state, playback and artwork-loading classes keep their fingerprint checks. Settings can still open when rendering cannot attach.
 - Disc images are searched only in the audio file's directory using allowed filenames, without recursion, custom paths or automatic downloads.
 - JPG preparation masks the outer circle but does not detect the disc, remove backgrounds inside the circle or create a center hole.
 - If playback state cannot be read, rotation stops and logs `ROTATION_STATE_UNAVAILABLE`; artwork display retains its existing behavior.
@@ -244,7 +249,7 @@ cd /d "D:\Projects\SPW-Digital-Disc"
 scripts\build.cmd "C:\Path\To\SPW\app\ffmpeg-x64.dll"
 ```
 
-Replace the host path on the second line with the real path. Keep the double quotes if it contains spaces. The script invokes Gradle's `plugin` task to check host components, compile the Java source, and package the plugin. The bytecode target remains Java 21. The host is a `compileOnly` dependency and is not bundled into the plugin.
+Replace the host path on the second line with the real path. Keep the double quotes if it contains spaces. The script invokes Gradle's `plugin` task to check host components, compile the Java and Kotlin sources, and package the plugin. Gradle resolves Kotlin 2.4.20, the Compose compiler, and SaltUI 3.1.0 from Maven Central. Bytecode targets Java 21. The plugin uses the host-provided Compose and SaltUI runtime.
 
 If using PowerShell, configure the same environment variables and run this in the source directory:
 
@@ -259,7 +264,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.20.0.spmod
+SPW_Digital_Disc_v1.21.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.

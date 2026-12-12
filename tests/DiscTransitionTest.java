@@ -77,6 +77,91 @@ public class DiscTransitionTest {
    m.tick(back+duration);
    check(m.finished()&&calls.get()==before+1,"return releases when the fade duration completes");
   }
-  System.out.println("PASS cover-first sequencing, 700ms progressive easing, monotonic retract, deferred/exactly-once return, repeated-click guard, reverse at six entry points, load wait, reset cancellation, delayed frame catchup");
+  m.setSpeed(DiscSpeed.STANDARD);m.setStyle(DiscMotionStyle.JEWEL_CASE);
+  for(long elapsed:new long[]{32_000_000L,410_000_000L,820_000_000L}){
+   m.enter();m.ready(t);m.tick(t+elapsed);
+   var current=m.pose();
+   check(current.exposed()>0&&current.scale()>.94f,"opening begins while the case enlarges");
+   m.trackChanged();
+   check(m.pose().equals(current),"an open case does not re-eject on track changes");
+   int count=calls.get();
+   long back=t+elapsed;
+   m.close(back,calls::incrementAndGet,true,true);
+   check(m.pose().equals(current),"reversing an enlarging lid keeps the last pose");
+   m.tick(back+900_000_000L);
+   check(m.finished()&&m.pose().exposed()==0&&m.pose().scale()==.94f&&calls.get()==count+1,
+       "the flat cover reaches the original scale before handing off once");
+  }
+  checkCaseReturnFrames();
+  checkPlaceholderLayoutWait();
+  System.out.println("PASS cover-first sequencing, progressive easing, timed case shrink, monotonic retract, deferred/exactly-once return and interrupted entry");
+ }
+ private static void checkCaseReturnFrames(){
+  long start=2_000_000_000L;
+  for(var speed:DiscSpeed.values()){
+   for(int hz:new int[]{30,60,120}){
+    var motion=new DiscTransition();
+    var done=new AtomicInteger();
+    motion.setSpeed(speed);motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+    motion.enter();motion.ready(1);motion.tick(start);motion.close(start,done::incrementAndGet,true,true);
+    float previous=1;
+    boolean movedWhileFolding=false;
+    boolean crossedHinge=false;
+    long step=Math.round(1_000_000_000d/hz);
+    for(long clock=start;clock<=start+2_000_000_000L&&!motion.finished();clock+=step){
+     motion.tickRollingReturnFrame(clock,true,true,false);
+     var pose=motion.pose();
+     float traveled=DiscTransition.coverReturnFraction(pose.scale())*214;
+     check(pose.scale()<=previous&&pose.scale()>=DiscTransition.COVER_START_SCALE,"monotonic case shrink at every frame rate");
+     if(pose.exposed()>0&&traveled>=1)movedWhileFolding=true;
+     if(pose.exposed()==0&&!crossedHinge){
+      float previousTravel=DiscTransition.coverReturnFraction(previous)*214;
+      check(traveled>214*.48f&&traveled<214*.97f&&traveled-previousTravel>3,
+          "the case folds flat in the middle of a moving cover return, without a parked full-size frame");
+      crossedHinge=true;
+     }
+     previous=pose.scale();
+    }
+    check(movedWhileFolding&&crossedHinge&&motion.finished()&&done.get()==1,
+        "the closing motion has visible overlap and completes once");
+   }
+  }
+  var motion=new DiscTransition();
+  motion.setStyle(DiscMotionStyle.JEWEL_CASE);motion.enter();motion.ready(1);motion.tick(start);
+  motion.close(start,()->{},true,true);
+  for(int ms=16;ms<=464;ms+=16)motion.tickRollingReturnFrame(start+ms*1_000_000L,true,true,false);
+  var previous=motion.pose();
+  motion.tickRollingReturnFrame(start+512_000_000L,true,false,false);
+  check(motion.pose().equals(previous),"a coalesced frame must not consume the return travel");
+  motion.tickRollingReturnFrame(start+528_000_000L,true,true,false);
+  check(motion.pose().scale()<previous.scale()&&motion.pose().exposed()<previous.exposed(),
+      "the lid and sleeve both advance on the next available frame");
+ }
+ private static void checkPlaceholderLayoutWait(){
+  long start=2_000_000_000L;
+  for(int measuredAt:new int[]{400,520,850}){
+   var motion=new DiscTransition();
+   var done=new AtomicInteger();
+   motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+   motion.enter();motion.ready(1);motion.tick(start);
+   motion.close(start,done::incrementAndGet,true,true);
+   float previous=1;
+   int firstMotion=-1,flat=-1;
+   for(int ms=0;ms<=900&&!motion.finished();ms+=4){
+    motion.tickRollingReturnFrame(start+ms*1_000_000L,true,true,ms<measuredAt);
+    var pose=motion.pose();
+    if(pose.exposed()==0&&flat<0)flat=ms;
+    if(pose.scale()<1&&firstMotion<0)firstMotion=ms;
+    check(pose.scale()<=previous,"a late placeholder slot does not restart the cover shrink");
+    previous=pose.scale();
+   }
+   int allowedWaitMs=(int)(DiscTransition.PLACEHOLDER_LAYOUT_WAIT_NS/1_000_000L);
+   check(flat>=0&&firstMotion>=0&&firstMotion<=flat+allowedWaitMs+8,
+       "placeholder layout can delay visible shrink by at most 100 ms plus animation sampling");
+   if(measuredAt==400)check(firstMotion<flat,"an early placeholder allows shrink before the lid has closed");
+   if(measuredAt==520)check(firstMotion<flat+allowedWaitMs,"a late placeholder releases the wait as soon as it is ready");
+   if(measuredAt==850)check(firstMotion<measuredAt,"a missing placeholder cannot freeze the return");
+   check(done.get()==1&&motion.finished(),"the placeholder return completes once");
+  }
  }
 }

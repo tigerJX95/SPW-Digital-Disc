@@ -66,6 +66,67 @@ public class LocalDiscReuseTest {
   var stopped=new LocalDiscService<LocalDiscServiceTest.Asset>(song::get,(bytes,w,h)->{var v=new LocalDiscServiceTest.Asset(bytes);stoppedAsset.set(v);return v;},()->{},s->{});
   stopped.poll();song.set(a2);stopped.request(a2);song.set(null);stopped.request(null);
   check(stoppedAsset.get().closed==1,"no-media request releases unpublished candidate");stopped.close();
+  checkCaseSwitches(a1,a2,b1,higher,other,red,green);
   System.out.println("PASS 20 same-album switches with one decode, unpublished pending cache, priority insertion/corruption, replacement invalidation, cross-directory isolation, verified cached ABA, deletion, decode-time replacement and exact cleanup");
+ }
+ private static void checkCaseSwitches(String a1,String a2,String b1,Path first,Path second,byte[] red,byte[] green)throws Exception{
+  Files.write(first,red);Files.write(second,green);
+  var playing=new AtomicReference<>(a1);
+  var now=new AtomicLong();
+  try(var service=new LocalDiscService<LocalDiscServiceTest.Asset>(playing::get,
+      (bytes,w,h)->new LocalDiscServiceTest.Asset(bytes),()->{},s->{},now::get)){
+   service.poll();
+   var original=LocalDiscServiceTest.get(service,a1);
+   var seen=service.drawCaseArtwork(a1,a1,null,false,image->check(image==original,"active track paints its custom disc"));
+   check(!seen.pending()&&seen.painted()!=null,"only a painted custom image can be carried into the next frame");
+   playing.set(null);
+   check(seen.equals(service.drawCaseArtwork(a1,a1,seen.painted(),true,image->check(image==original,"same CUE image"))),
+       "a host read between paint calls cannot invalidate the frame's captured media");
+
+   playing.set(a2);
+   var outgoing=service.drawCaseArtwork(a1,a2,seen.painted(),false,image->check(image==original,"keep the disc even before the track observer runs"));
+   check(outgoing.retained()&&seen.painted().equals(outgoing.painted()),"the mismatched cover and playback sample keeps the same album disc");
+   service.request(a2);
+   var pending=service.drawCaseArtwork(a2,a2,seen.painted(),false,image->check(image==original,"keep that disc while the lookup is pending"));
+   check(pending.retained()&&seen.painted().equals(pending.painted())&&!service.isResolved(a2),"the retained face never counts as a publication");
+   now.addAndGet(LocalDiscService.LOOKUP_WAIT_NANOS);
+   service.resolveSlowLookup(a2);
+   check(service.drawCaseArtwork(a2,a2,seen.painted(),false,image->check(image==original,"timer fallback keeps the actual visible disc")).retained(),
+       "a slow lookup cannot issue the generated face while the artwork is being checked");
+   service.poll();
+   check(seen.equals(service.drawCaseArtwork(a2,a2,seen.painted(),false,image->check(image==original,"revalidation reuses the same pixels"))),
+       "there is no generated frame after the current publication arrives");
+
+   playing.set(b1);service.request(b1);
+   check(service.drawCaseArtwork(a2,b1,seen.painted(),false,image->{throw new AssertionError("foreign disc");}).pending(),
+       "a different folder cannot borrow the previously visible custom disc");
+   var crossing=service.drawCaseArtwork(a2,b1,seen.painted(),true,image->check(image==original,"previous disc waits for the next CD"));
+   check(crossing.retained()&&crossing.painted().equals(seen.painted())&&!service.isResolved(b1),
+       "the renderer can bridge a cross-disc lookup inside the verified same album without publishing the old disc");
+   now.addAndGet(LocalDiscService.LOOKUP_WAIT_NANOS);
+   service.resolveSlowLookup(b1);
+   check(service.drawCaseArtwork(a2,b1,seen.painted(),true,image->{throw new AssertionError("expired disc");}).pending(),
+       "a long cross-disc lookup does not keep the previous disc indefinitely");
+   service.poll();
+   check(service.drawCaseArtwork(null,b1,seen.painted(),false,image->{throw new AssertionError("fresh disc beside stale cover");}).pending(),
+       "new local artwork waits for the corresponding cover");
+   var readyAcross=service.drawCaseArtwork(null,b1,seen.painted(),true,
+       image->check(image.png.getRGB(32,12)==0xff00ff00,"same-album custom disc uses the verified replacement"));
+   check(!readyAcross.pending()&&!readyAcross.retained()&&!seen.painted().equals(readyAcross.painted()),
+       "a verified same-album custom disc can replace the previous disc before the cover callback");
+   var secondFace=service.drawCaseArtwork(b1,b1,seen.painted(),false,image->check(image.png.getRGB(32,12)==0xff00ff00,"the verified new disc draws"));
+   check(!secondFace.pending()&&secondFace.painted()!=null&&!seen.painted().equals(secondFace.painted()),"publish the new directory's art");
+
+   Files.delete(first);
+   playing.set(a1);service.request(a1);
+   now.addAndGet(LocalDiscService.LOOKUP_WAIT_NANOS);
+   service.resolveSlowLookup(a1);
+   check(service.drawCaseArtwork(a1,a1,secondFace.painted(),false,image->{throw new AssertionError("foreign timeout disc");}).pending(),
+       "an unresolved different album stays empty even after a lookup timeout");
+   service.poll();
+   var absent=service.drawCaseArtwork(a1,a1,secondFace.painted(),false,image->{throw new AssertionError("deleted disc");});
+   check(!absent.pending()&&absent.painted()==null,"a completed lookup with no custom image can show the user's default");
+  }
+  System.out.println("PASS case disc continuity: one playback sample, same folder, bounded multi-disc handoff, foreign-album isolation and confirmed fallback");
  }
 }

@@ -225,9 +225,74 @@ final class EntryTimingTest {
      throw new AssertionError("a stalled host clock must yield to the timer");
     clock.sendFrame(System.nanoTime());
     if(clock.getHasAwaiters())throw new AssertionError("timed-out effect must stop");
+
+    // Open a fresh case presentation and exercise the return clock separately.
+    visibility.invoke(frame,false);
+    visibility.invoke(frame,true);
+    field(frame,"suppressionApplied").setBoolean(frame,true);
+    ready.setValue(true);
+    motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+    now=System.nanoTime();
+    motion.ready(now-ms(900));motion.tick(now);
+    motion.close(now,()->{},true,true);
+    published.setValue(motion.pose());drawn.set(frame,motion.pose());
+    timer.invoke(frame,now);
+    Object returnRequest=request.getValue();
+    if(returnRequest==null)throw new AssertionError("a closing case requests native frames");
+    var returnClock=new BroadcastFrameClock();
+    drive.invoke(frame,returnRequest,new Completion(returnClock));
+    returnClock.sendFrame(System.nanoTime());
+    last=field(frame,"lastEntryFrame").getLong(frame);
+    pose=motion.pose();
+    timer.invoke(frame,last+ms(48));
+    if(field(frame,"entryClockOwner").get(frame)!=returnRequest||!motion.pose().equals(pose))
+     throw new AssertionError("the timer does not compete with the active closing frame clock");
+    timer.invoke(frame,last+ms(96));
+    if(field(frame,"entryClockOwner").get(frame)!=null||motion.pose().exposed()>=pose.exposed())
+     throw new AssertionError("a closing case resumes on the timer when host frames stall");
+    returnClock.sendFrame(System.nanoTime());
+    if(returnClock.getHasAwaiters())throw new AssertionError("a superseded closing clock releases its callback");
+
+    visibility.invoke(frame,false);
+    visibility.invoke(frame,true);
+    field(frame,"suppressionApplied").setBoolean(frame,true);
+    ready.setValue(true);
+    motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+    now=System.nanoTime();
+    motion.ready(now-ms(900));motion.tick(now);
+    published.setValue(motion.pose());drawn.set(frame,motion.pose());
+    var showOrbit=type.getDeclaredMethod("showOrbit",boolean.class);showOrbit.setAccessible(true);
+    showOrbit.invoke(frame,true);
+    field(frame,"orbitFrameTime").setLong(frame,now-ms(16));
+    var orbitTravel=(androidx.compose.runtime.State<?>)field(frame,"orbitTravel").get(frame);
+    timer.invoke(frame,now);
+    Object orbitRequest=request.getValue();
+    if(orbitRequest==null||(Float)orbitTravel.getValue()<=0)
+     throw new AssertionError("the viewer starts on the timer and asks for host frames");
+    var orbitClock=new BroadcastFrameClock();
+    drive.invoke(frame,orbitRequest,new Completion(orbitClock));
+    orbitClock.sendFrame(System.nanoTime());
+    last=field(frame,"lastEntryFrame").getLong(frame);
+    float beforeStall=(Float)orbitTravel.getValue();
+    timer.invoke(frame,last+ms(48));
+    if(field(frame,"entryClockOwner").get(frame)!=orbitRequest||(Float)orbitTravel.getValue()!=beforeStall)
+     throw new AssertionError("360-degree motion advances only on the active host clock");
+    timer.invoke(frame,last+ms(140));
+    float recovered=(Float)orbitTravel.getValue();
+    if(field(frame,"entryClockOwner").get(frame)!=null||recovered<=beforeStall
+        ||recovered-beforeStall>.069f)
+     throw new AssertionError("a long viewer frame continues on the timer with a bounded step");
+    orbitClock.sendFrame(System.nanoTime());
+    if(orbitClock.getHasAwaiters()||(Float)orbitTravel.getValue()!=recovered)
+     throw new AssertionError("late viewer callbacks cannot advance the fallback position again");
+    showOrbit.invoke(frame,false);
+    if((Float)orbitTravel.getValue()!=recovered)throw new AssertionError("reversal starts from the visible viewer position");
+    timer.invoke(frame,field(frame,"orbitFrameTime").getLong(frame)+ms(16));
+    if((Float)orbitTravel.getValue()>=recovered)throw new AssertionError("return progresses after the reversal");
+
    }catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
   });
-  System.out.println("PASS: source-ready timer start, exclusive Compose handoff and stalled-clock recovery");
+  System.out.println("PASS: source-ready timer start, exclusive Compose handoff, stalled-clock recovery and 360-degree reversal");
  }
 
  private static java.lang.reflect.Field field(Object instance,String name)throws ReflectiveOperationException{

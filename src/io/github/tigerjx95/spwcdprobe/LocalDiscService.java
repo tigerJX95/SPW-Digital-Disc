@@ -47,6 +47,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
  private long cacheBytes;
  private String resolvedSong;
  private boolean resolved;
+ private boolean lookupTimedOut;
  private volatile boolean closed;
  private volatile long generation;
  private long nextScan,requestedAt;
@@ -83,7 +84,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
    generation++;nextScan=0;
    if(current==null||current.isBlank()){clearLocked();clearCacheLocked();rejected.clear();}
    else clearLocked();
-   resolved=false;requestedAt=clock.getAsLong();requestedSong=current;changed.run();
+   resolved=false;lookupTimedOut=false;requestedAt=clock.getAsLong();requestedSong=current;changed.run();
   }
  }
  // Called by the UI clock, independently of a potentially stalled filesystem worker.
@@ -92,7 +93,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
   synchronized(lock){
    if(closed||resolved||!Objects.equals(current,requestedSong)
      ||clock.getAsLong()-requestedAt<LOOKUP_WAIT_NANOS)return;
-   resolvedSong=current;resolved=true;changed.run();
+   resolvedSong=current;resolved=true;lookupTimedOut=true;changed.run();
   }
  }
  void poll(){
@@ -157,7 +158,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
      cached=cache.get(stamp);
      if(cached!=null){
       retirePublicationLocked();asset=cached.value();
-      publishedSong=current;publishedStamp=stamp;resolvedSong=current;resolved=true;changed.run();
+      publishedSong=current;publishedStamp=stamp;resolvedSong=current;resolved=true;lookupTimedOut=false;changed.run();
      }
     }
     if(cached!=null){diagnostic("LOCAL_CD_CACHE_HIT "+name);return true;}
@@ -188,7 +189,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
       while(cache.size()>CACHE_ENTRIES||cacheBytes>CACHE_BYTES){
        var it=cache.entrySet().iterator();var entry=it.next();removeLocked(it,entry.getValue());
       }
-      asset=decoded;publishedSong=current;publishedStamp=stamp;resolvedSong=current;resolved=true;changed.run();
+      asset=decoded;publishedSong=current;publishedStamp=stamp;resolvedSong=current;resolved=true;lookupTimedOut=false;changed.run();
      }
     }finally{
      if(!cachedDecoded)closeAsset(decoded);
@@ -211,8 +212,8 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
  private void finishDefault(String current,long ticket){
   synchronized(lock){
    if(closed||ticket!=generation||!Objects.equals(current,requestedSong)||!matchesPlayback(current))return;
-   boolean notify=!resolved||!Objects.equals(current,resolvedSong)||asset!=null;
-   retirePublicationLocked();resolvedSong=current;resolved=true;if(notify)changed.run();
+   boolean notify=!resolved||lookupTimedOut||!Objects.equals(current,resolvedSong)||asset!=null;
+   retirePublicationLocked();resolvedSong=current;resolved=true;lookupTimedOut=false;if(notify)changed.run();
   }
  }
  // false means lookup completed without usable artwork; true means local image
@@ -231,18 +232,50 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
  boolean drawResolved(String currentSong,Draw<T> draw)throws Exception{
   synchronized(lock){
    if(closed||currentSong==null||currentSong.isBlank()||!matchesPlayback(currentSong))return true;
-   if(asset!=null&&Objects.equals(currentSong,publishedSong)){
-    try{draw.draw(asset);return true;}
-    catch(Exception|LinkageError error){
-     Stamp failed=publishedStamp;
-     rejected.put(failed.path(),new Rejected(failed,clock.getAsLong()+REJECT_RETRY_NANOS));
-     trimRejectedLocked();
-     retirePublicationLocked();changed.run();
-     diagnostic("LOCAL_CD_DRAW_ERROR "+failure(error));
-     return false;
+   if(asset!=null&&Objects.equals(currentSong,publishedSong))return paintAsset(publishedStamp,asset,draw);
+   return !resolved||!Objects.equals(currentSong,resolvedSong);
+  }
+ }
+ record CaseArtwork(boolean pending,Stamp painted,boolean retained){
+  private static final CaseArtwork PENDING=new CaseArtwork(true,null,false);
+  private static final CaseArtwork DEFAULT=new CaseArtwork(false,null,false);
+ }
+ CaseArtwork drawCaseArtwork(String coverSong,String playbackSong,Stamp lastPainted,boolean sameCaseAlbum,Draw<T> draw){
+  synchronized(lock){
+   // Use the frame's captured playback identity for the entire draw. The worker
+   // independently validates host state before it publishes anything.
+   if(closed||playbackSong==null||playbackSong.isBlank())return CaseArtwork.PENDING;
+   // Requests may already have moved on after the Canvas captured its sample.
+   boolean currentRequest=Objects.equals(requestedSong,playbackSong);
+   if(currentRequest&&(Objects.equals(coverSong,playbackSong)||sameCaseAlbum)){
+    if(asset!=null&&Objects.equals(publishedSong,playbackSong)){
+     Stamp current=publishedStamp;
+     return paintAsset(current,asset,draw)?new CaseArtwork(false,current,false):CaseArtwork.DEFAULT;
+    }
+    if(resolved&&!lookupTimedOut&&Objects.equals(resolvedSong,playbackSong))return CaseArtwork.DEFAULT;
+   }
+   // A numbered disc folder can change inside the same open album. Carry its
+   // actual last painted face through the lookup, separate from publication.
+   if(lastPainted!=null){
+    Path audio=AlbumArtworkDirectory.audioPath(playbackSong);
+    boolean sameDirectory=audio!=null&&Objects.equals(audio.getParent(),lastPainted.path().getParent());
+    boolean awaitingAlbumDisc=sameCaseAlbum&&(!currentRequest||clock.getAsLong()-requestedAt<LOOKUP_WAIT_NANOS);
+    if(sameDirectory||awaitingAlbumDisc){
+     var retained=cache.get(lastPainted);
+     if(retained!=null&&paintAsset(lastPainted,retained.value(),draw))return new CaseArtwork(false,lastPainted,true);
     }
    }
-   return !resolved||!Objects.equals(currentSong,resolvedSong);
+   return CaseArtwork.PENDING;
+  }
+ }
+ private boolean paintAsset(Stamp stamp,T value,Draw<T> draw){
+  try{draw.draw(value);return true;}
+  catch(Exception|LinkageError error){
+   rejected.put(stamp.path(),new Rejected(stamp,clock.getAsLong()+REJECT_RETRY_NANOS));
+   trimRejectedLocked();
+   evictPathLocked(stamp.path(),null,false);changed.run();
+   diagnostic("LOCAL_CD_DRAW_ERROR "+failure(error));
+   return false;
   }
  }
  boolean drawFor(String currentSong,Draw<T> draw)throws Exception{

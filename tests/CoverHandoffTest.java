@@ -25,7 +25,7 @@ final class CoverHandoffTest {
   }
   var motion=new DiscTransition();
   motion.enter();
-  float beginning=CoverHandoff.remaining(motion.pose().scale());
+  float beginning=DiscTransition.coverReturnFraction(motion.pose().scale());
   near(handoff.animatedScale(beginning)*side,nativeBounds.getWidth(),"starting size");
   if(motion.pageEntryAnimating())throw new AssertionError("waiting must not request animation draws");
 
@@ -33,18 +33,18 @@ final class CoverHandoffTest {
   motion.ready(now);
   if(!motion.pageEntryAnimating())throw new AssertionError("cover enlargement needs redraws");
   motion.tick(now+120_000_000L);
-  float midway=CoverHandoff.remaining(motion.pose().scale());
+  float midway=DiscTransition.coverReturnFraction(motion.pose().scale());
   near(handoff.animatedScale(midway)*side,(side+463)*.5f,"halfway size");
   near(midway,.5f,"position uses the same timing as size");
   near(motion.pose().exposed(),0,"disc hidden during enlargement");
   motion.tick(now+240_000_000L);
-  near(CoverHandoff.remaining(motion.pose().scale()),0,"no native geometry after enlargement");
+  near(DiscTransition.coverReturnFraction(motion.pose().scale()),0,"no native geometry after enlargement");
   near(motion.pose().exposed(),0,"full size before disc travel");
   if(!motion.pageEntryAnimating())throw new AssertionError("page-entry disc travel needs redraws");
   motion.tick(now+940_000_000L);
   if(motion.pageEntryAnimating())throw new AssertionError("settled page must stop requesting entry draws");
   motion.trackChanged();
-  near(CoverHandoff.remaining(motion.pose().scale()),0,"track entry retains the full cover");
+  near(DiscTransition.coverReturnFraction(motion.pose().scale()),0,"track entry retains the full cover");
   motion.trackReady(now+1_000_000_000L);
   if(motion.pageEntryAnimating())throw new AssertionError("track entry retains its normal redraw route");
 
@@ -52,15 +52,44 @@ final class CoverHandoffTest {
   motion.ready(now);
   motion.tick(now+120_000_000L);
   motion.close(now+120_000_000L,()->{});
-  near(CoverHandoff.remaining(motion.pose().scale()),.5f,"interrupted return starts at the current position");
+  near(DiscTransition.coverReturnFraction(motion.pose().scale()),.5f,"interrupted return starts at the current position");
   motion.tick(now+300_000_000L);
-  near(CoverHandoff.remaining(motion.pose().scale()),1,"interrupted return reaches the native origin");
+  near(DiscTransition.coverReturnFraction(motion.pose().scale()),1,"interrupted return reaches the native origin");
 
   var portrait=CoverHandoff.from(new Rect(100,100,300,500),side,.5f);
   near(portrait.scale()*side,400,"fitted portrait size");
   if(CoverHandoff.from(new Rect(1,1,1,1),side,1)!=CoverHandoff.FALLBACK)
    throw new AssertionError("unmeasured native geometry should retain the existing fallback");
-  System.out.println("PASS: native-position and size handoff, uninterrupted eject timing, early return and independent track entry");
+  checkCaseReturnGeometry(now);
+  System.out.println("PASS: native-position and size handoff, estimated and corrected case target, uninterrupted eject timing and early return");
+ }
+
+ private static void checkCaseReturnGeometry(long now){
+  var primary=new Rect(178,242,642,706);
+  var scaled=new Rect(236,184,584,532);
+  long area=464L*464;
+  if(CoverHandoff.caseReturnOrigin(primary,area,1642,1024,1)!=primary)
+   throw new AssertionError("a settled original cover is the exact anchor");
+  var restored=CoverHandoff.caseReturnOrigin(scaled,area,1642,1024,1);
+  near(restored.getWidth(),464,"restore the measured unscaled size");
+  near((restored.getLeft()+restored.getRight())*.5f,410,"keep the captured horizontal center");
+  if(Math.abs((restored.getTop()+restored.getBottom())*.5f-474)>6)
+   throw new AssertionError("the scaled and raised cover aims at the primary pane center instead of the old crossfade position");
+  var estimate=CoverHandoff.caseReturnOrigin(null,0,1642,1024,1);
+  if(estimate.getWidth()<primary.getWidth()||estimate.getWidth()>primary.getWidth()+24
+      ||!CoverHandoff.visibleOrigin(estimate,1642,1024))
+   throw new AssertionError("a missing capture targets the primary pane with a small size reserve");
+  var position=new CoverHandoff.ReturnPosition();
+  var provisional=position.observe(estimate,null,now);
+  if(position.caseReady(provisional,now))throw new AssertionError("estimated geometry cannot authorize handoff");
+  position.observe(estimate,primary,now+16_000_000L);
+  var current=position.observe(estimate,primary,now+32_000_000L);
+  if(!current.equals(provisional))throw new AssertionError("the live target must join the current path without a jump");
+  var halfway=position.observe(estimate,primary,now+72_000_000L);
+  near(estimate.getWidth()+halfway.sideDelta(),(primary.getWidth()+estimate.getWidth())*.5f,"smooth size correction");
+  if(position.caseReady(halfway,now+72_000_000L))throw new AssertionError("a partly applied correction cannot hand off");
+  var settled=position.observe(estimate,primary,now+112_000_000L);
+  if(!position.caseReady(settled,now+112_000_000L))throw new AssertionError("only the matching final geometry enables handoff");
  }
 
  private static void near(float actual,float expected,String label){

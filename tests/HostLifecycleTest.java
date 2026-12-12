@@ -62,10 +62,13 @@ public class HostLifecycleTest {
  private static void restart(Path dir)throws Exception{
   var events=new ArrayList<String>();
   var registrar=new HookRegistrar(){
-   boolean rejectPainter=true;
+   boolean rejectPainter=true, rejectArtwork;
    HookHandle install(String name){events.add("+"+name);return ()->events.add("-"+name);}
    public HookHandle hookMethod(String owner,String name,List<String> args,MethodHook hook){
-    if(name.equals("invokeSuspend"))return install("artwork");
+    if(name.equals("invokeSuspend")){
+     if(rejectArtwork){events.add("!artwork");throw new UnsupportedOperationException("suspend hooks unavailable");}
+     return install("artwork");
+    }
     if(rejectPainter)throw new IllegalStateException("painter unavailable");
     return install("painter");
    }
@@ -95,20 +98,36 @@ public class HostLifecycleTest {
    WorkshopApi.Companion.setInstance((WorkshopApi)Proxy.newProxyInstance(loader,new Class[]{WorkshopApi.class},(p,m,a)->switch(m.getName()){
     case "getManager" -> manager;case "getHookRegistrar" -> registrar;case "getPlayback" -> playback;case "getUi" -> ui;default -> throw new AssertionError(m);
    }));
+   var optional=CdPageProbePlugin.class.getDeclaredMethod("installCoverStatus");
+   optional.setAccessible(true);
+   Runnable installArtwork=()->{
+    try{optional.invoke(plugin);}
+    catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+   };
    SwingUtilities.invokeAndWait(()->{
     plugin.start();plugin.start();
-    check(events.equals(List.of("+artwork","+cover","-cover","-artwork")),"reverse rollback after two successful registrations");
+    check(events.equals(List.of("+cover","-cover")),"mandatory hooks roll back without registering optional artwork");
     check(managers.size()==1&&managers.getFirst().listeners.size()==1&&warnings.size()==1,
        "failed display leaves one live settings manager and one warning");
     plugin.stop();
     check(managers.getFirst().listeners.isEmpty(),"degraded stop removes the settings listener");
-    events.clear();registrar.rejectPainter=false;
-    try{plugin.start();plugin.start();}finally{plugin.stop();plugin.stop();}
-    var lifecycle=List.of("+artwork","+cover","+painter","-painter","-cover","-artwork");
+    events.clear();registrar.rejectPainter=false;registrar.rejectArtwork=true;
+    try{
+     plugin.start();
+     installArtwork.run();installArtwork.run();
+     check(events.equals(List.of("+cover","+painter","!artwork")),"optional hook installs after startup and rejection is attempted once");
+     check(warnings.size()==1,"optional hook rejection must leave the main presentation enabled without a warning");
+     try{check(field(plugin,"running").getBoolean(plugin),"presentation remains running after suspend hook rejection");}
+     catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+    }finally{plugin.stop();}
+    check(events.equals(List.of("+cover","+painter","!artwork","-painter","-cover")),"mandatory hooks stay live until stop");
+    events.clear();registrar.rejectArtwork=false;
+    try{plugin.start();plugin.start();installArtwork.run();}finally{plugin.stop();plugin.stop();}
+    var lifecycle=List.of("+cover","+painter","+artwork","-artwork","-painter","-cover");
     check(events.equals(lifecycle),"one registration per hook on retry");
     for(int i=0;i<50;i++){
      events.clear();
-     plugin.start();
+     plugin.start();installArtwork.run();
      try{
       check(field(plugin,"signatures").get(plugin)!=null&&field(plugin,"sourceObserver").get(plugin)!=null,
           "fresh artwork services and source observer");
@@ -121,7 +140,7 @@ public class HostLifecycleTest {
      check(events.equals(lifecycle),"balanced hook handles on every cycle");
     }
    });
-   check(managers.size()==52&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"all settings lifetimes released");
+   check(managers.size()==53&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"all settings lifetimes released");
   }finally{
    WorkshopApi.Companion.instance=previous;
    ((ExecutorService)field(plugin,"logWriter").get(plugin)).submit(()->{}).get(5,TimeUnit.SECONDS);
@@ -138,6 +157,6 @@ public class HostLifecycleTest {
   }finally{
    try(var paths=Files.walk(dir)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
   }
-  System.out.println("PASS partial listener registration rollback, cleanup error preservation, normal re-registration, isolated native disposal and 50 enable/disable cycles");
+  System.out.println("PASS partial listener registration rollback, cleanup error preservation, isolated optional suspend-hook rejection, normal re-registration, isolated native disposal and 50 enable/disable cycles");
  }
 }

@@ -2,16 +2,28 @@ package io.github.tigerjx95.spwcdprobe;
 import androidx.compose.runtime.*;
 import androidx.compose.ui.Modifier;
 import androidx.compose.ui.Alignment;
+import androidx.compose.ui.awt.LocalAwtWindowKt;
 import androidx.compose.ui.draw.DrawModifierKt;
 import androidx.compose.ui.geometry.Rect;
 import androidx.compose.ui.layout.*;
 import androidx.compose.ui.platform.CompositionLocalsKt;
+import androidx.compose.ui.semantics.SemanticsModifierKt;
+import androidx.compose.ui.semantics.SemanticsPropertiesKt;
 import androidx.compose.ui.unit.Density;
 import androidx.compose.foundation.CanvasKt;
 import androidx.compose.foundation.layout.*;
+import androidx.compose.material.icons.Icons;
+import androidx.compose.material.icons.outlined.ChevronLeftKt;
+import androidx.compose.material.icons.outlined.ChevronRightKt;
+import androidx.compose.material.icons.outlined.CollectionsKt;
+import androidx.compose.material.icons.outlined.ImageKt;
+import androidx.compose.material.icons.outlined.ListKt;
+import androidx.compose.material.icons.rounded.RefreshKt;
+import androidx.compose.ui.graphics.vector.ImageVector;
 import com.xuncorp.spw.workshop.api.*;
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem;
 import com.xuncorp.spw.workshop.api.hook.*;
+import io.github.tigerjx95.spwcdprobe.JewelCaseRenderer.OrbitControl;
 import com.xuncorp.voxzen.ui.component.PlayerSheetState;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
@@ -21,6 +33,7 @@ import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -29,10 +42,13 @@ public final class CdPageProbePlugin extends SpwPlugin {
  private HostBindings host;
  private final CoverAvailability coverAvailability=new CoverAvailability();
  private volatile HostCoverStatus coverStatus;
+ private boolean coverStatusAttempted;
+ private volatile CurrentPlayback currentPlayback;
  private volatile PlayingCoverPreview playingPreview;
 
  private final List<HookHandle> handles=new ArrayList<>();
  private final List<WeakReference<Frame>> frames=new ArrayList<>();
+ private final BookletQueue bookletQueue=new BookletQueue(this::report,()->this.running,this::currentPlaybackSample);
  private final MutableState<Boolean> enabled=state(false);
  private final ThreadLocal<Boolean> rawSource=ThreadLocal.withInitial(()->false);
  private final Path log;
@@ -46,9 +62,15 @@ public final class CdPageProbePlugin extends SpwPlugin {
  private static final long NATIVE_RETURN_TIMEOUT_NS=400_000_000L;
  private static final long NATIVE_RETURN_ALIGNMENT_LIMIT_NS=500_000_000L;
  private static final long ENTRY_FRAME_TIMEOUT_NS=500_000_000L;
+ private static final long CASE_FRAME_TIMEOUT_NS=90_000_000L;
  private static final long HOVER_FRAME_TIMEOUT_NS=64_000_000L;
+ private static final long OPEN_CASE_SPIN_FRAME_NS=32_000_000L;
+ private static final int ACTIVE_FRAME_MS=16, IDLE_FRAME_MS=100;
  private volatile boolean running;
  private boolean renderWarmupPending, renderWarmupDone;
+ private JewelCaseMaterial jewelCaseMaterial;
+ private JewelCaseRenderer preparedJewelCase;
+ private boolean caseRendererWarmupFailed;
  private final EntryTiming.Series entryTimings=new EntryTiming.Series();
  private volatile GeneratedCdRaster generatedCdRaster;
  private volatile DiscSurfaceRaster<DiscSettings.ReelColor> reelRasters;
@@ -64,6 +86,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
  private LocalDiscService<DiscImage> localDiscs;
  private CoverSignature signatures;
  private final CuePlaybackTrack signatureCue=new CuePlaybackTrack();
+ private final CuePlaybackTrack.MediaHandoff<MediaItem> cueMedia=new CuePlaybackTrack.MediaHandoff<>(MediaItem::getPath);
  private final MutableState<Long> signatureRevision=state(0L);
  private final MutableState<DiscSettings.Values> displaySettings=state(DiscSettings.DEFAULT);
  private DiscSettings discSettings;
@@ -76,7 +99,14 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
  }
  private record PreparedAppearance(DiscSettings.Appearance appearance,RootRenderer.Finishes finishes){}
- private record CoverOrigin(Viewport viewport,Rect bounds){}
+ private record CoverOrigin(Viewport viewport,Rect bounds,long layoutArea){}
+ private record RearScope(Path directory,JewelCaseBooklet.Key album){
+  static RearScope of(MediaItem item){
+   Path audio=item==null?null:AlbumArtworkDirectory.audioPath(item.getPath());
+   Path directory=audio==null?null:audio.getParent();
+   return directory==null?null:new RearScope(directory,JewelCaseBooklet.key(item));
+  }
+ }
  record DrawCover(Object painter, DiscImage cover, float exposed, boolean outgoing) {}
  private final class Frame {
   final MutableState<Viewport> viewport=state(new Viewport(0,0));
@@ -85,6 +115,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final MutableState<Boolean> ready=state(false);
   volatile LayoutCoordinates nativeRoot;
   LayoutCoordinates viewportRoot;
+  float viewportDensity=1f;
   LayoutCoordinates widgetRoot;
   float widgetWidth,widgetHeight;
   PlayerSheetState sheet;
@@ -124,6 +155,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
   long lastHoverFrame;
   boolean hoverTimerFallback;
   boolean hoverReady(){
+   if(motion.style()==DiscMotionStyle.JEWEL_CASE&&(!caseCover.getValue()||caseRearShown.getValue()||orbitShown.getValue()))return false;
    var phase=motion.phase();
    boolean coverInPlace=phase==DiscTransition.Phase.OPEN||phase==DiscTransition.Phase.TRACK_WAIT
        ||(phase==DiscTransition.Phase.OPENING&&!motion.pageEntryAnimating());
@@ -192,10 +224,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final FrontDiscLayer frontDiscLayer=new FrontDiscLayer();
   final DiscRotation rotation=new DiscRotation();
   final MutableState<Float> rotationAngle=state(0f);
+  long nextCaseSpinPaint;
+  java.awt.Frame desktopWindow;
+  boolean windowHeld;
+  long windowRestoreStarted;
+  Float paintedSpinAngle;
   final MutableState<Boolean> retainingReturn=state(false);
   final MutableState<Boolean> preparingNativeReturn=state(false);
   final CoverHandoff.ReturnPosition returnPosition=new CoverHandoff.ReturnPosition();
   final MutableState<CoverHandoff.ReturnAdjustment> returnAdjustment=state(CoverHandoff.ReturnAdjustment.ZERO);
+  final MutableState<CoverOrigin> caseReturnAnchor=state(null);
+  boolean casePlaceholderReturn;
   Runnable nativeReturnAction;
   long nativeReturnStarted;
   CoverHandoff.Translation appliedCoverTranslation;
@@ -208,13 +247,247 @@ public final class CdPageProbePlugin extends SpwPlugin {
   final DiscTransition motion=new DiscTransition();
   final MutableState<DiscTransition.Pose> pose=state(motion.pose());
   DiscTransition.Pose drawnEntryPose;
+  final MutableState<JewelCaseBooklet.Album> caseAlbum=state(null);
+  final MutableState<MediaItem> caseCurrent=state(null);
+  final MutableState<Boolean> caseCover=state(false);
+  final MutableState<Boolean> caseToggleHovered=state(false);
+  final MutableState<JewelCaseRenderer.SheetControls> caseRearControls=state(null);
+  final MutableState<Boolean> caseRearShown=state(false);
+  final MutableState<Boolean> caseRearHovered=state(false);
+  final MutableState<Boolean> caseControlsReady=state(false);
+  final MutableState<Integer> casePage=state(0);
+  final MutableState<Boolean> orbitShown=state(false);
+  final MutableState<OrbitControl> orbitHovered=state(null);
+  final MutableState<Float> orbitTravel=state(0f);
+  final State<Boolean> orbitAwayFromCase=SnapshotStateKt.derivedStateOf(
+      SnapshotStateKt.structuralEqualityPolicy(),()->orbitTravel.getValue()>0);
+  final MutableState<JewelCaseOrbit.Pose> orbitPose=state(JewelCaseOrbit.HOME);
+  long orbitFrameTime;
+  final PlayingCoverPreview caseRearPreview=new PlayingCoverPreview(entry->{
+   var path=AlbumArtworkDirectory.audioPath(entry.trackPaths().getFirst());
+   return CompletableFuture.completedFuture(path==null?null:FramingAlbumLibrary.rearCover(path.getParent()));
+  });
+  RearScope caseRearScope;
+  MediaItem caseRearSample;
+  CompletableFuture<JewelCaseRenderer.RearPixels> caseRearRequest;
+  JewelCaseBooklet.Key caseKey;
+  java.util.concurrent.CompletableFuture<JewelCaseBooklet.Album> caseLoad;
+  JewelCaseRenderer jewelCase;
+  AlbumArtworkDirectory.Stamp lastCaseDisc;
+  JewelCaseBooklet.Key lastCaseDiscAlbum;
+  int casePageSize=3;
+  final String caseOwner=java.util.UUID.randomUUID().toString();
+  final MutableState<Long> caseFrame=state(-1L);
+  Object caseService;
+  long nextServiceCheck,lastCaseMarker;
+  void activateCase(){
+   var booklet=caseAlbum.getValue();
+   if(booklet==null||motion.style()!=DiscMotionStyle.JEWEL_CASE||motion.phase()!=DiscTransition.Phase.OPEN||!presentationVisible())return;
+   bookletQueue.enter(caseOwner,booklet,caseCurrent.getValue(),caseFrame.getValue());
+  }
+  void refreshCase(MediaItem item,String marker,long now){
+   if(motion.style()!=DiscMotionStyle.JEWEL_CASE||motion.closing()||motion.finished())return;
+   // Start alongside the booklet, before the first painted lid or the OPEN phase.
+   refreshRear(item,false);
+   if(item==null||item.getPath()==null||item.getPath().isBlank())return;
+   Object service=caseService;
+   if(now>=nextServiceCheck||caseKey==null){
+    service=BookletCue.service();nextServiceCheck=now+300_000_000L;
+   }
+   boolean providerChanged=service!=caseService;
+   caseService=service;
+   var old=caseCurrent.getValue();
+   boolean changed=old==null||!Objects.equals(old.getPath(),item.getPath());
+   var segment=cueTrack.segment(item.getPath(),marker,null);
+   long frame=segment==null?-1L:segment.startFrame();
+   if(frame>=0)lastCaseMarker=now;
+   else if(!changed&&!providerChanged&&service!=null&&now-lastCaseMarker<350_000_000L)frame=caseFrame.getValue();
+   boolean logical=frame!=caseFrame.getValue();
+   if(!changed&&!logical&&!providerChanged&&caseKey!=null){activateCase();return;}
+   caseCurrent.setValue(item);caseFrame.setValue(frame);
+   var key=JewelCaseBooklet.key(item);
+   var booklet=caseAlbum.getValue();
+   if(!providerChanged&&(key.equals(caseKey)||booklet!=null&&booklet.albumQueue().index().containsKey(item.getId()))){
+    if(booklet!=null&&(changed||logical)){
+     if(!caseRearShown.getValue())casePage.setValue(booklet.pageFor(item,frame,casePageSize));
+     if(changed||frame>=0)bookletQueue.sync(caseOwner,item,frame);
+    }
+    activateCase();return;
+   }
+   cancelCaseLoad();caseKey=key;
+   casePage.setValue(0);caseAlbum.setValue(null);
+   caseLoad=JewelCaseBooklet.load(item,service).toCompletableFuture();
+   caseLoad.whenComplete((loaded,error)->javax.swing.SwingUtilities.invokeLater(()->{
+    if(!running||caseKey!=key||motion.closing()||motion.finished()||!presentationVisible())return;
+    caseLoad=null;
+    var result=loaded;
+    if(error!=null){
+     report("CASE_BOOKLET_READ_ERROR "+error.getClass().getSimpleName());
+     result=JewelCaseBooklet.group(item,List.of(),false);
+    }
+    caseAlbum.setValue(result);
+    casePage.setValue(result.pageFor(caseCurrent.getValue(),caseFrame.getValue(),casePageSize));
+    activateCase();
+   }));
+  }
+  void cancelCaseLoad(){
+   if(caseLoad!=null){caseLoad.cancel(false);caseLoad=null;}
+  }
+  void showOrbit(boolean show){
+   if(orbitShown.getValue()==show)return;
+   orbitFrameTime=System.nanoTime();
+   entryClockTimedOut=false;
+   orbitShown.setValue(show);
+   orbitHovered.setValue(null);
+   resetCoverHover();
+   caseToggleHovered.setValue(false);
+   caseRearHovered.setValue(false);
+   if(show&&orbitTravel.getValue()==0)orbitPose.setValue(JewelCaseOrbit.HOME);
+   CanvasWidget.requestDraw(widgetRoot);
+  }
+  void advanceOrbit(long now){
+   if(orbitFrameTime==0||now<=orbitFrameTime)return;
+   float target=orbitShown.getValue()?1f:0f;
+   float travel=JewelCaseOrbit.advance(now-orbitFrameTime,orbitTravel.getValue(),target);
+   // Share the lid's frame with the visible disc, including the final return
+   // pose. The timer still integrates elapsed playback time while hidden.
+   if(travel<JewelCaseOrbit.LATCH_POINT)rotationAngle.setValue(rotation.currentAngle());
+   orbitTravel.setValue(travel);
+   orbitFrameTime=travel==target?0:now;
+   if(travel==1f&&target==1f){
+    // Keep the cached back through the animation. Recheck on the UI queue
+    // after settling so lookup and image conversion don't compete with it.
+    javax.swing.SwingUtilities.invokeLater(()->{
+     if(running&&orbitShown.getValue()&&orbitFrameTime==0&&orbitTravel.getValue()==1f)
+      refreshRear(caseCurrent.getValue(),true);
+    });
+   }
+  }
+  void clearOrbit(){
+   orbitFrameTime=0;orbitShown.setValue(false);orbitHovered.setValue(null);orbitTravel.setValue(0f);clearRear();
+  }
+  boolean hasRearArtwork(MediaItem item){
+   return item!=null&&caseRearControls.getValue()!=null&&caseRearScope!=null
+       &&(item==caseRearSample||caseRearScope.equals(RearScope.of(item)));
+  }
+  JewelCaseRenderer.SheetControls sheetControls(boolean hasRear,CoverWhiteBorders.Mode trim){
+   if(hasRear&&caseRearShown.getValue()){
+    var scan=caseRearControls.getValue();
+    return scan==null?JewelCaseRenderer.SheetControls.UNKNOWN:scan;
+   }
+   if(!caseCover.getValue())return JewelCaseRenderer.SheetControls.BOOKLET;
+   DiscImage front=visualCover();
+   if(front==null)return JewelCaseRenderer.SheetControls.UNKNOWN;
+   return front.sheetControls(trim==CoverWhiteBorders.Mode.OFF?null:front.coverBounds(trim),hasRear);
+  }
+  String sheetHint(boolean hasRear){
+   if(hasRear&&caseRearHovered.getValue())
+    return JewelCaseRenderer.rearLabel(caseRearShown.getValue(),caseCover.getValue());
+   return caseToggleHovered.getValue()?JewelCaseRenderer.toggleLabel(caseCover.getValue()):null;
+  }
+  void toggleRear(){
+   if(!hasRearArtwork(caseCurrent.getValue())||motion.phase()!=DiscTransition.Phase.OPEN||orbitTravel.getValue()>0)return;
+   resetCoverHover();
+   caseRearShown.setValue(!caseRearShown.getValue());
+   CanvasWidget.requestDraw(widgetRoot);
+  }
+  void refreshRear(MediaItem item,boolean recheck){
+   if(!recheck&&item==caseRearSample)return;
+   var scope=RearScope.of(item);
+   boolean same=Objects.equals(caseRearScope,scope);
+   if(!same){
+    clearRear();
+    caseRearScope=scope;
+   }
+   caseRearSample=item;
+   if(scope==null||same&&(!recheck||caseRearRequest!=null))return;
+   var entry=new FramingAlbumLibrary.Entry(albumKey(item),List.of(),List.of(item.getPath()));
+   var request=caseRearPreview.request(entry).thenApplyAsync(JewelCaseRenderer.RearPixels::prepare);
+   caseRearRequest=request;
+   request.whenComplete((image,error)->javax.swing.SwingUtilities.invokeLater(()->{
+    if(!running||request!=caseRearRequest||!scope.equals(caseRearScope))return;
+    caseRearRequest=null;
+    caseRearPreview.clear();
+    JewelCaseRenderer.SheetControls controls=null;
+    try{
+     if(image!=null&&jewelCase==null)jewelCase=takeCaseRenderer();
+     if(jewelCase!=null)controls=jewelCase.setRearArtwork(error==null?image:null);
+    }catch(RuntimeException|LinkageError unavailable){report("CASE_REAR_ART_ERROR "+unavailable.getClass().getSimpleName());}
+    caseRearControls.setValue(controls);
+    if(controls==null){
+     caseRearShown.setValue(false);
+     caseRearHovered.setValue(false);
+    }
+    CanvasWidget.requestDraw(widgetRoot);
+   }));
+  }
+  void clearRear(){
+   caseRearRequest=null;caseRearScope=null;caseRearSample=null;
+   caseRearControls.setValue(null);caseRearShown.setValue(false);caseRearHovered.setValue(false);
+   caseRearPreview.clear();
+   if(jewelCase!=null)jewelCase.setRearArtwork(null);
+  }
+  void clearCase(){
+   bookletQueue.leave(caseOwner,caseCurrent.getValue(),caseFrame.getValue());
+   caseFrame.setValue(-1L);caseService=null;nextServiceCheck=0;lastCaseMarker=0;
+   cancelCaseLoad();caseControlsReady.setValue(false);
+   caseToggleHovered.setValue(false);
+   caseKey=null;caseAlbum.setValue(null);caseCurrent.setValue(null);casePage.setValue(0);caseCover.setValue(false);
+   clearOrbit();
+   lastCaseDisc=null;lastCaseDiscAlbum=null;
+   if(jewelCase!=null){jewelCase.close();jewelCase=null;}
+  }
   void enterMotion(boolean fromPrimary){
-   motion.setStyle(displaySettings.getValue().motionStyle());
+   var settings=displaySettings.getValue();
+   motion.setStyle(settings.amount()==0?DiscMotionStyle.CLASSIC:settings.motionStyle());
    if(fromPrimary)motion.enter();else motion.enterFromPlaybackBar();
   }
-  void freezeRotation(long now){rotationAngle.setValue(rotation.freeze(now));}
+  boolean holdWindowPresentation(long now){
+   return holdWindowPresentation(desktopWindow!=null
+       &&(desktopWindow.getExtendedState()&java.awt.Frame.ICONIFIED)!=0,now);
+  }
+  boolean holdWindowPresentation(boolean minimized,long now){
+   if(minimized)windowRestoreStarted=0;
+   if(minimized&&!windowHeld&&secondary){
+    float painted=paintedSpinAngle==null?rotationAngle.getValue():paintedSpinAngle;
+    rotation.hold(painted,now);
+    rotationAngle.setValue(painted);
+    nextCaseSpinPaint=0;
+    windowHeld=true;
+   }
+   // A window can become normal a frame before its player surface is usable.
+   // Keep the settled scene through that temporary compositor/layout gap.
+   if(windowHeld&&!minimized){
+    if(windowRestoreStarted==0)windowRestoreStarted=now;
+    if(!secondary||nativeRoot==null||nativeRoot.isAttached()||now-windowRestoreStarted>=100_000_000L){
+     windowHeld=false;
+     windowRestoreStarted=0;
+    }
+   }
+   return windowHeld;
+  }
+  void freezeRotation(long now){
+   publishRotation(rotation.freeze(now),now,false);
+  }
+  float discAngleForDraw(float orbitTravel){return orbitTravel<JewelCaseOrbit.LATCH_POINT?rotationAngle.getValue():0f;}
+  void publishRotation(float angle,long now,boolean spinning){
+   float travel=orbitTravel.getValue();
+   if(orbitFrameTime!=0||travel>=JewelCaseOrbit.LATCH_POINT){nextCaseSpinPaint=0;return;}
+   if(!spinning||motion.style()!=DiscMotionStyle.JEWEL_CASE||travel>0){
+    nextCaseSpinPaint=0;
+   }else{
+    // Pace only steady open-case spin. Keep the time-based angle and let
+    // transitions and unrelated user or artwork redraws follow their own clocks.
+    if(angle!=0f&&nextCaseSpinPaint!=0&&now<nextCaseSpinPaint)return;
+    nextCaseSpinPaint=now+OPEN_CASE_SPIN_FRAME_NS;
+   }
+   rotationAngle.setValue(angle);
+  }
   void closeMotion(long now,Runnable done,boolean visibleDisc){
    if(motion.closing()||motion.finished())return;
+   clearOrbit();
+   caseControlsReady.setValue(false);
+   caseToggleHovered.setValue(false);
    freezeRotation(now);
    hoverFrameRequest.setValue(null);
    coverHover.beginReturn(coverLayer.tilt,now);
@@ -222,17 +495,25 @@ public final class CdPageProbePlugin extends SpwPlugin {
    motion.setSpeed(displaySettings.getValue().motionSpeed());
    boolean originReady=coverOrigin!=null&&coverHandoff!=null&&suppressionApplied
        &&coverOrigin.viewport().equals(viewport.getValue());
+   boolean caseReturn=motion.style()==DiscMotionStyle.JEWEL_CASE&&suppressionApplied
+       &&(visualCover()!=null||passPainter.getValue()!=null);
    boolean fadingSignature=signatureOverlay.beginReturn(visualCover(),now);
    signatureFade.reset();
    clearEntryTiming();
    motion.tickEntryFrame(now,false);
    motion.close(now,()->{
+    bookletQueue.leave(caseOwner,caseCurrent.getValue(),caseFrame.getValue());
     resetCoverHover();
     pose.setValue(motion.pose());
     if(!preparingNativeReturn.getValue()){retainingReturn.setValue(false);done.run();}
-   },visibleDisc,originReady,fadingSignature?CoverSignatureFade.RETURN_DURATION_NS:0);
+   },visibleDisc,originReady||caseReturn,fadingSignature?CoverSignatureFade.RETURN_DURATION_NS:0);
    // Keep the Canvas visible while the native layout and its shadow settle.
-   if(originReady&&motion.closing()&&visualCover()!=null){
+   if(motion.closing()&&(caseReturn||originReady&&visualCover()!=null)){
+    if(caseReturn){
+     prepareCaseReturnAnchor(viewport.getValue());
+     casePlaceholderReturn=fallbackActive;
+     entryClockTimedOut=false;
+    }
     nativeReturnAction=done;
     drawnReturn=null;
     preparingNativeReturn.setValue(true);
@@ -245,16 +526,21 @@ public final class CdPageProbePlugin extends SpwPlugin {
    boolean redrawEntry=motion.entryAnimating();
    boolean redrawMotion=redrawEntry||motion.closing();
    boolean previousPoseDrawn=suppressionApplied&&pose.getValue().equals(drawnEntryPose);
-   boolean rollingReturn=motion.closing()&&motion.style()==DiscMotionStyle.ROLLING;
+   boolean rollingReturn=motion.closing()&&motion.style()!=DiscMotionStyle.CLASSIC;
    boolean visibleRollingReturn=rollingReturn&&displaySettings.getValue().amount()>0&&suppressionApplied
        &&widgetRoot!=null&&widgetRoot.isAttached()&&passPainter.getValue()!=null;
-   boolean changed=rollingReturn?motion.tickRollingReturnFrame(now,visibleRollingReturn,previousPoseDrawn)
+   boolean waitForPlaceholder=casePlaceholderReturn
+       &&!returnPosition.caseReady(returnAdjustment.getValue(),now);
+   boolean changed=rollingReturn?motion.tickRollingReturnFrame(now,visibleRollingReturn,previousPoseDrawn,waitForPlaceholder)
        :motion.tickEntryFrame(now,previousPoseDrawn);
    // Widget width conservatively bounds both cover centering and disc travel,
    // including full exposure. Never advance navigation during the brake.
    changed=motion.finishSubpixelReturn(now,widgetWidth)||changed;
    advanceCoverHover(now);
-   if(changed)pose.setValue(motion.pose());
+   if(changed){
+    pose.setValue(motion.pose());
+    caseControlsReady.setValue(motion.style()==DiscMotionStyle.JEWEL_CASE&&motion.phase()==DiscTransition.Phase.OPEN);
+   }
    // Ask again if Compose coalesced the previous rolling pose.
    boolean redraw=redrawMotion&&(changed||(visibleRollingReturn&&!previousPoseDrawn));
    if(suppressionApplied&&(redraw||signatureFade.active()||signatureOverlay.returning(now))
@@ -262,17 +548,23 @@ public final class CdPageProbePlugin extends SpwPlugin {
     entryTiming.drawRequested();
    if(preparingNativeReturn.getValue()&&retainingReturn.getValue())observeNativeReturn(now);
   }
-  boolean canUseEntryClock(){
-   return running&&!entryClockTimedOut&&motion.pageEntryAnimating()&&suppressionApplied&&ready.getValue()
+  boolean caseClosing(){return motion.closing()&&motion.style()==DiscMotionStyle.JEWEL_CASE;}
+  boolean wantsAnimationClock(){return motion.pageEntryAnimating()||caseClosing()||orbitFrameTime!=0;}
+  boolean canUseAnimationClock(){
+   return running&&!windowHeld&&!entryClockTimedOut&&wantsAnimationClock()&&suppressionApplied&&ready.getValue()
        &&widgetRoot!=null&&widgetRoot.isAttached();
   }
+  String animationFrameName(){
+   return orbitFrameTime!=0?"ORBIT":caseClosing()?"CASE_RETURN":"ENTRY";
+  }
   void advanceFromTimer(long now){
-   if(entryClockOwner!=null&&motion.pageEntryAnimating()&&now-lastEntryFrame>=ENTRY_FRAME_TIMEOUT_NS){
+   long timeout=caseClosing()||orbitFrameTime!=0?CASE_FRAME_TIMEOUT_NS:ENTRY_FRAME_TIMEOUT_NS;
+   if(entryClockOwner!=null&&wantsAnimationClock()&&now-lastEntryFrame>=timeout){
     entryClockTimedOut=true;entryClockOwner=null;
-    report("ENTRY_FRAME_CLOCK_FALLBACK timedOut=true");
+    report(animationFrameName()+"_FRAME_CLOCK_FALLBACK timedOut=true");
    }
-   boolean useEntryClock=canUseEntryClock();
-   if(useEntryClock){
+   boolean useAnimationClock=canUseAnimationClock();
+   if(useAnimationClock){
     if(entryFrameRequest.getValue()==null)entryFrameRequest.setValue(new Object());
    }else{
     entryFrameRequest.setValue(null);
@@ -280,43 +572,65 @@ public final class CdPageProbePlugin extends SpwPlugin {
    }
    // Before Compose delivers its first frame, or on hosts without a frame clock,
    // the timer keeps the original source-ready start and motion behavior.
-   if(!useEntryClock||entryClockOwner==null)advanceMotion(now);
+   if(!useAnimationClock||entryClockOwner==null)advanceTransitionFrame(now);
+  }
+  void advanceTransitionFrame(long now){
+   advanceOrbit(now);
+   advanceMotion(now);
   }
   Object driveEntryFrames(Object request,Continuation<? super Unit> completion){
    return ComposeEntryFrames.run(completion,()->{
-    if(!javax.swing.SwingUtilities.isEventDispatchThread()||entryFrameRequest.getValue()!=request||!canUseEntryClock())return false;
+    if(!javax.swing.SwingUtilities.isEventDispatchThread()||entryFrameRequest.getValue()!=request||!canUseAnimationClock())return false;
     entryClockOwner=request;
     long now=System.nanoTime();
     lastEntryFrame=now;
     if(entryTiming!=null)entryTiming.hostFrame(now);
-    advanceMotion(now);
-    return canUseEntryClock();
+    advanceTransitionFrame(now);
+    return canUseAnimationClock();
    },()->{if(entryClockOwner==request)entryClockOwner=null;},
-       error->report("ENTRY_FRAME_CLOCK_FALLBACK "+error.getClass().getSimpleName()));
+       error->report(animationFrameName()+"_FRAME_CLOCK_FALLBACK "+error.getClass().getSimpleName()));
   }
   void observeNativeReturn(long now){
-   // Start the host transition as the exposed disc becomes a sliver.
-   // The host can then draw its shadow in the first native small-cover frame.
-   if(nativeReturnAction!=null&&motion.pose().exposed()<=.15f){
+   // Prepare the primary page behind the moving lid, while the overlay still owns the pixels.
+   boolean caseReturn=motion.style()==DiscMotionStyle.JEWEL_CASE;
+   if(nativeReturnAction!=null&&(caseReturn||motion.pose().exposed()<=.15f)){
     Runnable action=nativeReturnAction;
     nativeReturnAction=null;
     action.run();
    }
-   Rect origin=coverOrigin!=null&&coverOrigin.viewport().equals(viewport.getValue())?coverOrigin.bounds():null;
-   Rect nativeBounds=null;
-   if(nativeLyrics&&origin!=null){
+   var view=viewport.getValue();
+   var slot=drawOrigin(view);
+   Rect origin=slot==null?null:slot.bounds();
+   var captured=capturedOrigin(view);
+   Rect searchOrigin=caseReturn?(captured==null?null:captured.bounds()):origin;
+   CoverOrigin destination=null;
+   // The hidden primary image can already confirm the clicked slot before the host toggles pages.
+   if(caseReturn?(nativeLyrics||captured!=null):(nativeLyrics&&origin!=null)){
+    var images=images();
     // During a crossfade prefer the artwork whose pixels are on the Canvas.
-    if(ownedSource!=null)nativeBounds=nativeCoverBounds(origin,ownedSource);
+    if(ownedSource!=null)destination=nativeCoverSlot(images,searchOrigin,ownedSource,caseReturn);
+    if(destination==null&&casePlaceholderReturn&&origin!=null){
+     Object painter=passPainter.getValue();
+     if(isPlaceholderPainter(painter))destination=nativePlaceholderSlot(images,origin,painter);
+     if(destination==null)destination=nativePlaceholderSlot(images,origin,null);
+    }
     // The primary page may load the same artwork through a new painter.
-    if(nativeBounds==null)nativeBounds=nativeCoverBounds(origin,null);
+    if(destination==null)destination=nativeCoverSlot(images,searchOrigin,null,caseReturn);
+    if(destination==null&&caseReturn&&nativeLyrics&&searchOrigin!=null){
+     // The real left-hand slot may differ after an aspect or viewport change.
+     if(ownedSource!=null)destination=nativeCoverSlot(images,null,ownedSource,true);
+     if(destination==null)destination=nativeCoverSlot(images,null,null,true);
+    }
    }
+   Rect nativeBounds=destination==null?null:destination.bounds();
    var adjustment=returnPosition.observe(origin,nativeBounds,now);
    returnAdjustment.setValue(adjustment);
    if(!motion.finished())return;
    if(nativeReturnStarted==0)nativeReturnStarted=now;
    // Timer ticks and Compose paints are not paired. Wait for both the
    // corrected sleeve draw and its matching layer translation.
-   boolean aligned=drawnReturn!=null&&returnPosition.aligned(adjustment)
+   boolean aligned=nativeLyrics&&drawnReturn!=null&&returnPosition.aligned(adjustment)
+       &&(!caseReturn||returnPosition.caseReady(adjustment,now)&&drawnReturn.matches(nativeBounds))
        &&returnPosition.aligned(drawnReturn.adjustment())
        &&drawnReturn.offset().closeTo(appliedCoverTranslation);
    long hold=now-nativeReturnStarted;
@@ -333,6 +647,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
   void clearReturnHandoff(){
    nativeReturnAction=null;nativeReturnStarted=0;drawnReturn=null;
    returnPosition.reset();returnAdjustment.setValue(CoverHandoff.ReturnAdjustment.ZERO);
+   caseReturnAnchor.setValue(null);
+   casePlaceholderReturn=false;
    preparingNativeReturn.setValue(false);retainingReturn.setValue(false);
   }
   String lastBoundsError="";
@@ -379,6 +695,23 @@ public final class CdPageProbePlugin extends SpwPlugin {
    boolean showDisc=drawSong!=null&&!outgoing&&(ownedCover!=null||pendingCover==null);
    return new DrawCover(painter,visualCover(),showDisc?exposed:0f,outgoing);
   }
+  RootRenderer.LocalFace drawCaseDisc(LocalDiscService<DiscImage> service,String coverSong,MediaItem playback,
+      LocalDiscService.Draw<DiscImage> draw){
+   if(service==null||playback==null)return RootRenderer.LocalFace.PENDING;
+   var key=confirmedCaseAlbum(playback);
+   boolean sameAlbum=key!=null&&key.equals(lastCaseDiscAlbum);
+   var result=service.drawCaseArtwork(coverSong,playback.getPath(),lastCaseDisc,sameAlbum,draw);
+   // With no file stamp, the last face in a known album was generated.
+   // Keep painting it from the visible cover until the next lookup settles.
+   if(result.pending())return sameAlbum&&lastCaseDisc==null
+       ?RootRenderer.LocalFace.GENERATED:RootRenderer.LocalFace.PENDING;
+   lastCaseDisc=result.painted();
+   if(!result.retained())lastCaseDiscAlbum=key;
+   return lastCaseDisc==null?RootRenderer.LocalFace.GENERATED:RootRenderer.LocalFace.CUSTOM;
+  }
+  Object rotationTrack(String song,JewelCaseBooklet.Key album){
+   return motion.style()==DiscMotionStyle.JEWEL_CASE&&album!=null?album:song;
+  }
   void prepareHiddenDisc(androidx.compose.ui.graphics.drawscope.DrawScope scope, float exposed, int amount,
       float aspect, boolean trimmed, DiscSettings.Style style, DiscSettings.VinylColor vinylColor,
       DiscSettings.ReelColor reelColor, java.util.function.Supplier<androidx.compose.ui.graphics.Path> paths,
@@ -393,7 +726,11 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(style==DiscSettings.Style.REEL&&reelRasters!=null)reelRasters.prepare(reelColor);
    // A lookup can finish after the first cover draw. Every hidden pass
    // can prepare the current style and size; the renderer reuses hot caches.
-   try{RootRenderer.prepareDefaultDisc(scope,amount,aspect,trimmed,style,vinylColor,reelColor,paths);}
+   try{
+    if(jewelCase!=null&&motion.style()==DiscMotionStyle.JEWEL_CASE)
+     jewelCase.prepareDisc(widgetWidth*.5f,style,vinylColor,reelColor);
+    else RootRenderer.prepareDefaultDisc(scope,amount,aspect,trimmed,style,vinylColor,reelColor,paths);
+   }
    catch(Exception|LinkageError error){report("DISC_PREPARE_ERROR "+error.getClass().getSimpleName());}
   }
   boolean drawPreparedCd(GeneratedCdRaster cache,GeneratedCdRaster.Key key,
@@ -451,15 +788,25 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
   Object paintSource(){
    if(!presentationVisible())return null;
-   MediaItem item;
-   try{item=WorkshopApi.playback().getCurrentMediaItem();}catch(Exception unavailable){return null;}
+   var item=currentPlaybackSample().item();
    String song=item==null?null:item.getPath();
    if(!Objects.equals(song,observedSong)){
     requestSignature(item,song,CuePlaybackTrack.snapshot());
     observe(song,albumKey(item));
     return resolvePresentation(observedSource);
    }
+   Object retained=transitionCover(song);
+   if(retained!=null)return retained;
    return resolvePresentation(source());
+  }
+  Object transitionCover(String song){
+   if(motion.style()!=DiscMotionStyle.JEWEL_CASE||song==null||!Objects.equals(song,observedSong))return null;
+   boolean returning=motion.closing()||preparingNativeReturn.getValue();
+   if(!returning&&!motion.pageEntryAnimating())return null;
+   var painted=passPainter.getValue();
+   // Reuse the stable artwork through the animation; the primary slot still
+   // measures live bounds independently before it takes over.
+   return (ownedCover!=null&&painted==ownedSource)||(returning&&fallbackActive)?painted:null;
   }
   Object resolvePresentation(Object live){
    // Hold the artwork that carries the fading ink until both have finished their pass.
@@ -507,7 +854,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
   boolean suppress(){
    discRevision.getValue(); // Resolve completion must redraw even while Canvas is waiting.
    sourceRevision.getValue(); // Native subtree/cached image completion is not always a parent recomposition.
-   return presentationVisible()&&Boolean.TRUE.equals(ready.getValue())&&!failed&&(fallbackActive||visualCover()!=null||HostCoverBridge.imageReady(source()))&&(pendingCover!=null||Boolean.TRUE.equals(trackPending.getValue())||discResolved());
+   boolean caseUsesImmediateDisc=motion.style()==DiscMotionStyle.JEWEL_CASE&&displaySettings.getValue().amount()>0;
+   return presentationVisible()&&Boolean.TRUE.equals(ready.getValue())&&!failed
+       &&(fallbackActive||visualCover()!=null||HostCoverBridge.imageReady(source()))
+       &&(caseUsesImmediateDisc||pendingCover!=null||Boolean.TRUE.equals(trackPending.getValue())||discResolved());
   }
   void clearEntryTiming(){
    entryTiming=null;
@@ -515,7 +865,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
   void restoreNative(){
    entryFrameRequest.setValue(null);entryClockOwner=null;
    entryClockTimedOut=false;drawnEntryPose=null;
-   clearCover();lastPainted=null;rotation.reset();rotationAngle.setValue(0f);
+   clearCover();clearCase();lastPainted=null;rotation.reset();nextCaseSpinPaint=0;rotationAngle.setValue(0f);
+   paintedSpinAngle=null;windowHeld=false;windowRestoreStarted=0;
    clearReturnHandoff();
    clearEntryTiming();coverHandoff=null;coverOrigin=null;keepPrimaryCover.setValue(false);
    secondary=false;ready.setValue(false);widgetRoot=null;revealCycle.reset();motion.reset();trackGate.reset();cueTrack.reset();trackPending.setValue(false);pose.setValue(motion.pose());
@@ -529,7 +880,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
    entryFrameRequest.setValue(null);entryClockOwner=null;
    entryClockTimedOut=false;drawnEntryPose=null;
    if(edge==RevealCycle.Edge.HIDDEN){
-    freezeRotation(System.nanoTime());clearCover();
+    paintedSpinAngle=null;
+    freezeRotation(System.nanoTime());clearCover();clearCase();
     // Keep the click's origin while the host is still settling the initial page.
     if(wasVisible){enteringFromPrimary=false;coverOrigin=null;keepPrimaryCover.setValue(false);}
    }
@@ -553,29 +905,57 @@ public final class CdPageProbePlugin extends SpwPlugin {
    var root=nativeRoot;return root!=null&&root.isAttached()?HostCoverBridge.images(root):List.of();
   }
   CoverOrigin captureCoverOrigin(){
-   MediaItem item;
-   try{item=WorkshopApi.playback().getCurrentMediaItem();}catch(RuntimeException unavailable){return null;}
+   var item=currentPlaybackSample().item();
    String song=item==null?null:item.getPath();
    if(song==null||song.isBlank())return null;
    observe(song,albumKey(item));
    Object current=observedSource;
-   if(current==null)return null;
-   Viewport measured=viewport.getValue();
-   Rect cover=nativeCoverBounds(null,current);
-   return cover==null?null:new CoverOrigin(measured,cover);
+   if(current!=null)return nativeCoverSlot(images(),null,current,false);
+   var settings=displaySettings.getValue();
+   if(settings.motionStyle()!=DiscMotionStyle.JEWEL_CASE||settings.amount()==0||!coverAvailability.missing(song))return null;
+   var view=viewport.getValue();
+   var reference=CoverHandoff.caseReturnOrigin(null,0,view.width(),view.height(),viewportDensity);
+   return reference==null?null:nativePlaceholderSlot(images(),reference,null);
   }
-  Rect nativeCoverBounds(Rect returnOrigin,Object preferredPainter){
+  void prepareCaseReturnAnchor(Viewport view){
+   var captured=capturedOrigin(view);
+   Rect bounds=CoverHandoff.caseReturnOrigin(captured==null?null:captured.bounds(),captured==null?0:captured.layoutArea(),
+       view.width(),view.height(),viewportDensity);
+   caseReturnAnchor.setValue(bounds==null?null:new CoverOrigin(view,bounds,0));
+  }
+  void updateViewport(Viewport view,float density){
+   if(windowHeld&&(view.width()<=0||view.height()<=0))return;
+   boolean changed=!viewport.getValue().equals(view)||viewportDensity!=density;
+   viewportDensity=density;
+   viewport.setValue(view);
+   if(changed&&preparingNativeReturn.getValue()&&motion.style()==DiscMotionStyle.JEWEL_CASE){
+    returnPosition.reset();
+    returnAdjustment.setValue(CoverHandoff.ReturnAdjustment.ZERO);
+    drawnReturn=null;
+    prepareCaseReturnAnchor(view);
+   }
+  }
+  CoverOrigin drawOrigin(Viewport view){
+   var anchor=caseReturnAnchor.getValue();
+   return anchor!=null&&anchor.viewport().equals(view)?anchor:capturedOrigin(view);
+  }
+  CoverOrigin capturedOrigin(Viewport view){
+   return coverOrigin!=null&&coverOrigin.viewport().equals(view)?coverOrigin:null;
+  }
+  CoverOrigin nativeCoverSlot(List<HostCoverBridge.Image> images,Rect returnOrigin,Object preferredPainter,boolean caseReturn){
    var root=viewportRoot;
    if(root==null||!root.isAttached())return null;
    Viewport measured=viewport.getValue();
    Rect cover=null;
    long area=0;
-   for(var image:images()){
+   for(var image:images){
     if(preferredPainter!=null&&image.painter()!=preferredPainter
         ||!HostCoverBridge.imageReady(image.painter())||!image.coordinates().isAttached())continue;
     if(image.area()<area)break;
     try{
      Rect bounds=root.localBoundingBoxOf(image.coordinates(),false);
+     if(caseReturn&&(!CoverHandoff.atLayoutSize(bounds,image.area())
+         ||returnOrigin==null&&bounds.getLeft()+bounds.getRight()>=measured.width()))continue;
      if(CoverHandoff.visibleOrigin(bounds,measured.width(),measured.height())
          &&(returnOrigin==null||CoverHandoff.matchesReturnSlot(returnOrigin,bounds))
          &&(cover==null||image.area()>area||bounds.getTop()<cover.getTop())){
@@ -584,7 +964,33 @@ public final class CdPageProbePlugin extends SpwPlugin {
      }
     }catch(RuntimeException ignored){ /* The outgoing node may already be detached. */ }
    }
-   return cover;
+   return cover==null?null:new CoverOrigin(measured,cover,area);
+  }
+  CoverOrigin nativePlaceholderSlot(List<HostCoverBridge.Image> images,Rect reference,Object preferredPainter){
+   var root=viewportRoot;
+   if(root==null||!root.isAttached())return null;
+   var view=viewport.getValue();
+   for(var image:images){
+    Object painter=image.painter();
+    if((preferredPainter!=null&&painter!=preferredPainter)||painter==rejectedSource.getValue()
+        ||!isPlaceholderPainter(painter))continue;
+    // Some host versions attach the painter to the note icon, inside a larger square.
+    try{
+     var node=image.coordinates();
+     long area=image.area();
+     for(int level=0;level<4&&node!=null&&node!=root&&node.isAttached();level++){
+      Rect bounds=root.localBoundingBoxOf(node,false);
+      if(CoverHandoff.atLayoutSize(bounds,area)&&CoverHandoff.visibleOrigin(bounds,view.width(),view.height())
+          &&CoverHandoff.matchesPlaceholderSlot(reference,bounds))return new CoverOrigin(view,bounds,area);
+      node=node.getParentLayoutCoordinates();
+      if(node!=null){
+       long dimensions=size(node);
+       area=(dimensions>>>32)*(long)(int)dimensions;
+      }
+     }
+    }catch(Exception ignored){ /* The host may detach an outgoing placeholder between samples. */ }
+   }
+   return null;
   }
   CoverHandoff measureCoverHandoff(Object painter,float side,float aspect){
    if(widgetRoot==null||!widgetRoot.isAttached())return CoverHandoff.FALLBACK;
@@ -604,6 +1010,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    return CoverHandoff.FALLBACK;
   }
   boolean owns(Object painter,long drawSize){
+   if(!presentationVisible())return false;
    var root=nativeRoot;
    if(root==null||!root.isAttached())return false;
    float w=RootRenderer.x(drawSize),h=RootRenderer.y(drawSize);
@@ -618,12 +1025,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
   Object placeholder(){
    for(var image:images()){
     Object painter=image.painter();
-    String type=painter==null?"":painter.getClass().getName();
-    boolean placeholder=type.equals("androidx.compose.ui.graphics.painter.BitmapPainter")
-      ||type.equals("androidx.compose.ui.graphics.painter.ColorPainter")||type.equals("androidx.compose.ui.graphics.vector.VectorPainter");
-    if(placeholder&&painter!=rejectedSource.getValue())return painter;
+    if(isPlaceholderPainter(painter)&&painter!=rejectedSource.getValue())return painter;
    }
    return null;
+  }
+  static boolean isPlaceholderPainter(Object painter){
+   if(painter==null)return false;
+   return switch(painter.getClass().getName()){
+    case "androidx.compose.ui.graphics.painter.BitmapPainter","androidx.compose.ui.graphics.painter.ColorPainter",
+        "androidx.compose.ui.graphics.vector.VectorPainter" -> true;
+    default -> false;
+   };
   }
   Object source(){
    Object captured=artwork.getValue(),rejected=rejectedSource.getValue();
@@ -640,7 +1052,10 @@ public final class CdPageProbePlugin extends SpwPlugin {
    boolean albumChanged=!Objects.equals(album,observedAlbum.getValue());
    if(albumChanged)observedAlbum.setValue(album);
    if(changed){
-    fallbackActive=false;rotation.reset();rotationAngle.setValue(0f);
+    fallbackActive=false;
+    if(motion.style()!=DiscMotionStyle.JEWEL_CASE||song==null||song.isBlank()){
+     rotation.reset();rotationAngle.setValue(0f);
+    }
     boolean previouslyObserved=observedSong!=null;
     if(song!=null&&!song.isBlank())awaitCover();else clearCover();
     observedSong=song;failed=false;rejectedSource.setValue(null);artwork.setValue(null);
@@ -650,9 +1065,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
     if(previouslyObserved&&presentationVisible()&&motion.phase()!=DiscTransition.Phase.WAITING&&!motion.closing()&&!motion.finished()){
      clearEntryTiming();
      trackGate.request(song,System.nanoTime());
-     motion.trackChanged();trackPending.setValue(true);pose.setValue(motion.pose());
+     motion.trackChanged();trackPending.setValue(motion.phase()==DiscTransition.Phase.TRACK_WAIT);pose.setValue(motion.pose());
     }
-    HostCoverBridge.invalidate(nativeRoot);
+    if(secondary)HostCoverBridge.invalidate(nativeRoot);
    }
    Object current=source();boolean available=HostCoverBridge.imageReady(current);
    boolean missing=coverAvailability.missing(song);
@@ -660,7 +1075,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
     observedMissing=missing;
     observedSource=current;observedReady=available;
     report("SOURCE_STATE painter="+(current==null?"none":current.getClass().getName())+" decoded="+available+" failed="+failed);
-    HostCoverBridge.invalidate(nativeRoot);return true;
+    if(secondary)HostCoverBridge.invalidate(nativeRoot);
+    return true;
    }
    return albumChanged;
   }
@@ -686,10 +1102,16 @@ public final class CdPageProbePlugin extends SpwPlugin {
     }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){/* Try the library and track folder. */}
     return FramingAlbumLibrary.cover(entry,480);
    });
+   if(manager.isPermissionGranted(PluginPermission.LIBRARY_READ)){
+    currentPlayback=new CurrentPlayback(()->WorkshopApi.playback().getCurrentMediaItem());
+    currentPlayback.start();
+   }
    discSettings=new DiscSettings(manager.createConfigManager(),this::applyDisplaySettings,
-       ()->playingArtwork().source(),this::playingArtwork,this::prepareDefaultAppearance,this::labelSample,playingPreview);
+       ()->playingArtwork().source(),this::playingArtwork,this::prepareDefaultAppearance,this::labelSample,playingPreview,
+       ()->FramingAlbumLibrary.entry(currentPlaybackSample().item()));
   }catch(RuntimeException|LinkageError error){
    closeResource("playing-preview",playingPreview);playingPreview=null;
+   closeResource("current-playback",currentPlayback);currentPlayback=null;
    report("START_FAILED stage=settings cause="+error.getClass().getSimpleName());
    throw new IllegalStateException("插件设置初始化失败",error);
   }
@@ -717,9 +1139,6 @@ public final class CdPageProbePlugin extends SpwPlugin {
    report("HOST_PROFILE "+profile.version());
    stage="painter-binding";
    var painterDraw=PainterDrawBinding.METHOD;
-   stage="cover-status-hook";
-   coverStatus=new HostCoverStatus(coverAvailability,this::currentSong);
-   handles.add(coverStatus.install());
    stage="cover-hook";
    handles.add(WorkshopApi.hookRegistrar().replaceComposable(host.cover.getDeclaringClass().getName(),host.cover.getName(),host.caller,
     List.of("kotlin.jvm.functions.Function0","boolean","boolean","boolean","androidx.compose.ui.Modifier"),50,new ComposableHook(){
@@ -737,7 +1156,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
      }
     }));
    stage="services";
-   localDiscs=new LocalDiscService<>(this::currentSong,DiscImage.decoder(),()->discRevision.setValue(discRevision.getValue()+1),this::report);
+   localDiscs=new LocalDiscService<>(this::currentDiscSong,DiscImage.decoder(),()->discRevision.setValue(discRevision.getValue()+1),this::report);
    localDiscs.setNames(displaySettings.getValue().localNames());
    localDiscs.start();
    signatures=new CoverSignature(owner->javax.swing.SwingUtilities.invokeLater(()->{
@@ -753,7 +1172,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    // Swing Timer actions execute on Compose Desktop's UI event thread; native
    // layout nodes must not be traversed by the local-image decode worker.
    sourceObserver=new javax.swing.Timer(100,event->observeSources());sourceObserver.start();
-   animationClock=new javax.swing.Timer(16,event->animateFrames());animationClock.setCoalesce(true);animationClock.start();
+   animationClock=new javax.swing.Timer(ACTIVE_FRAME_MS,event->animateFrames());animationClock.setCoalesce(true);animationClock.start();
    report("START "+getPluginContext().getPluginVersion()+" Host Binding; retained pixels are not readiness; entryStart=sourceReady; coverCdRaster=true; vinylSurfaceRaster=true; layeredReel=true; hooks="+handles.size());
   }catch(Exception|LinkageError error){
    boolean incompatible=stage.equals("host-profile")||stage.equals("cover-binding")||stage.equals("painter-binding");
@@ -761,6 +1180,19 @@ public final class CdPageProbePlugin extends SpwPlugin {
    report((incompatible?"HOST_REJECTED":"DISPLAY_UNAVAILABLE")+" stage="+stage+" cause="+reason);
    stopDisplay();
    warnDisplayUnavailable(incompatible?"当前椒盐版本的绘制接口尚未适配":"无法接入播放器的封面绘制");
+  }
+ }
+ // Auxiliary artwork observation is registered after the main startup batch.
+ // A host that rejects coroutine hooks can still publish its normal cover painter.
+ private synchronized void installCoverStatus(){
+  if(!running||coverStatusAttempted)return;
+  coverStatusAttempted=true;
+  try{
+   var status=new HostCoverStatus(coverAvailability,this::currentSong);
+   handles.add(status.install());
+   coverStatus=status;
+  }catch(Exception|LinkageError unavailable){
+   report("COVER_STATUS_UNAVAILABLE cause="+unavailable.getClass().getSimpleName());
   }
  }
  private void warnDisplayUnavailable(String reason){
@@ -788,6 +1220,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }else frame=(Frame)remembered;
   Density density=(Density)composer.consume(CompositionLocalsKt.getLocalDensity());
   frame.sheet=(PlayerSheetState)composer.consume(host.sheetLocal());
+  var window=composer.consume(LocalAwtWindowKt.getLocalAwtWindow());
+  frame.desktopWindow=window instanceof java.awt.Frame desktop?desktop:null;
   final DiscSettings.Values display=displaySettings.getValue();
   final int amount=display.amount();final boolean front=display.front();
   var args=call.getArguments();frame.renderAllowed=(Boolean)args.get(3);
@@ -806,7 +1240,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
   boolean visualLyrics=lyrics&&!frame.retainingReturn.getValue();
   if(visualLyrics){
-   frame.restoreNative();
+   if(frame.secondary)frame.restoreNative();
    frame.enteringFromPrimary=frame.sheet!=null&&SheetStateBinding.current().visible(frame.sheet);
   }
   frame.secondary=!visualLyrics;
@@ -818,19 +1252,30 @@ public final class CdPageProbePlugin extends SpwPlugin {
     frame.coverOrigin=frame.captureCoverOrigin();
     nativeToggle.invoke();return Unit.INSTANCE;
    }
+   if(frame.orbitShown.getValue()||frame.orbitTravel.getValue()>0){
+    frame.showOrbit(false);return Unit.INSTANCE;
+   }
    if(!frame.suppressionApplied){nativeToggle.invoke();return Unit.INSTANCE;}
    frame.closeMotion(System.nanoTime(),()->{
     if(!frame.nativeLyrics)nativeToggle.invoke();
    },amount>0);
    return Unit.INSTANCE;
   };
-  boolean active=frame.presentationVisible();
-  frame.syncVisibility(active);
+  boolean windowHeld=frame.holdWindowPresentation(System.nanoTime());
+  boolean active=windowHeld?frame.revealCycle.visible():frame.presentationVisible();
+  if(!windowHeld){
+   frame.syncVisibility(active);
+   if(active)resumeAnimationClock();
+  }
   Viewport viewport=frame.viewport.getValue();
   if(frame.coverOrigin!=null&&!frame.coverOrigin.viewport().equals(viewport)){
    frame.coverOrigin=null;frame.keepPrimaryCover.setValue(false);
   }
-  SelfDrawLayout plan=SelfDrawLayout.fit(viewport.width(),viewport.height(),density.getDensity(),!visualLyrics,visualLyrics?DiscExposure.DEFAULT:amount);
+  boolean caseLayout=!visualLyrics&&frame.motion.style()==DiscMotionStyle.JEWEL_CASE&&amount>0;
+  SelfDrawLayout plan=caseLayout?SelfDrawLayout.fitJewelCase(viewport.width(),viewport.height(),density.getDensity())
+      :SelfDrawLayout.fit(viewport.width(),viewport.height(),density.getDensity(),!visualLyrics,
+          visualLyrics?DiscExposure.DEFAULT:amount);
+  if(caseLayout)frame.casePageSize=JewelCaseRenderer.pageSize(plan.side(),density.getDensity());
   frame.widgetWidth=plan.width();frame.widgetHeight=plan.height();
   if(!active||!plan.usable(density.getDensity()))frame.ready.setValue(false);
   Modifier box=SizeKt.fillMaxSize((Modifier)args.get(4),1f);
@@ -839,14 +1284,15 @@ public final class CdPageProbePlugin extends SpwPlugin {
    try{
     long size=size(c);
     var viewportSize=new Viewport((int)(size>>>32),(int)size);
-    frame.viewport.setValue(viewportSize);
+    frame.updateViewport(viewportSize,density.getDensity());
     warmupViewport=new WarmupViewport(viewportSize,density.getDensity());
    }catch(Exception e){report("VIEWPORT_ERROR "+e.getClass().getSimpleName());}
    return Unit.INSTANCE;
   });
-  box=DrawModifierKt.drawWithContent(box,scope->{
+  if(!visualLyrics)box=DrawModifierKt.drawWithContent(box,scope->{
    // Observes both enabled and ready. Turning the new widget on/off refreshes
    // cached native image layers so the fallback never stays blank/duplicated.
+   if(frame.windowHeld){scope.drawContent();return Unit.INSTANCE;}
    var timing=frame.entryTiming;
    long handoffStarted=timing==null?0:System.nanoTime();
    Object selected=frame.paintSource();
@@ -866,7 +1312,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    // The sibling Canvas owns ALL secondary pixels, including its reflection.
    // Suppress native root content as a whole so cached native reflection layers
    // cannot survive the Painter hook and appear at the old cover position.
-   nativeModifier=DrawModifierKt.drawWithContent(nativeModifier,nativeScope->{
+   if(!visualLyrics)nativeModifier=DrawModifierKt.drawWithContent(nativeModifier,nativeScope->{
     if(frame.passPainter.getValue()==null)nativeScope.drawContent();return Unit.INSTANCE;
    });
    boolean primaryCover=visualLyrics||frame.keepPrimaryCover.getValue()||frame.preparingNativeReturn.getValue();
@@ -875,20 +1321,27 @@ public final class CdPageProbePlugin extends SpwPlugin {
    c.startReplaceGroup(0x43444f57);
    if(show){
     try{
-     var origin=frame.coverOrigin;
-     var translation=origin==null?null:CoverHandoff.translationFrom(origin.bounds(),plan);
-     Modifier widget=CanvasWidget.modifier(plan,density.getDensity(),animatedToggle,layer->{
+     kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.GraphicsLayerScope,Unit> layerTransform=layer->{
       // Move the whole layer so the incoming cover and reflection stay within its recording bounds.
-      float remaining=CoverHandoff.remaining(frame.pose.getValue().scale());
+      var origin=frame.drawOrigin(viewport);
+      var translation=origin==null?null:CoverHandoff.translationFrom(origin.bounds(),plan);
+      float remaining=DiscTransition.coverReturnFraction(frame.pose.getValue().scale());
       var alignment=frame.returnAdjustment.getValue();
       var offset=CoverHandoff.translationAt(translation,alignment,remaining);
       layer.setTranslationX(offset.x());
       layer.setTranslationY(offset.y());
       frame.appliedCoverTranslation=offset;
       return Unit.INSTANCE;
-     });
+     };
+     boolean inspect=caseLayout&&frame.orbitShown.getValue();
+     var orbitArea=caseLayout?SelfDrawLayout.orbitArea(viewport.height(),density.getDensity()):null;
+     var orbitScale=orbitArea==null?null:JewelCaseOrbit.ViewScale.fit(plan.side(),plan.width(),orbitArea.verticalRadius());
+     Modifier widget=inspect
+         ?CanvasWidget.surface(plan,density.getDensity(),layerTransform)
+         :CanvasWidget.modifier(plan,density.getDensity(),animatedToggle,layerTransform);
      widget=OnGloballyPositionedModifierKt.onGloballyPositioned(widget,coords->{
       frame.widgetRoot=coords;
+      if(frame.windowHeld&&!coords.isAttached())return Unit.INSTANCE;
       if(!frame.failed)try{
        long measured=size(coords);boolean fits=coords.isAttached()&&Math.abs((int)(measured>>>32)-plan.width())<=3&&Math.abs((int)measured-plan.height())<=3;
        frame.ready.setValue(fits);
@@ -899,14 +1352,21 @@ public final class CdPageProbePlugin extends SpwPlugin {
       return Unit.INSTANCE;
      });
      widget=CanvasWidget.hover(widget,frame::moveCoverPointer,frame::leaveCoverPointer);
+     c.startReplaceGroup(0x43445349);
+     var sheetIcons=caseLayout?SaltControls.sheetIcons(ImageKt.getImage(Icons.Outlined.INSTANCE),
+         ListKt.getList(Icons.Outlined.INSTANCE),CollectionsKt.getCollections(Icons.Outlined.INSTANCE),c,0):null;
+     c.endReplaceGroup();
      CanvasKt.Canvas(widget,scope->{
       // Read before the early return: even an empty cached draw must remain
       // subscribed to the next source publication and recover without layout.
       DiscTransition.Pose motion=frame.pose.getValue();
-      float playbackAngle=frame.rotationAngle.getValue();
+      float orbitTravel=caseLayout?frame.orbitTravel.getValue():0f;
+      boolean discVisible=orbitTravel<JewelCaseOrbit.LATCH_POINT;
+      float playbackAngle=frame.discAngleForDraw(orbitTravel);
       final String drawSong=frame.observedSong;
-      String playbackSong;
-      try{playbackSong=currentSong();}catch(Exception unavailable){playbackSong=null;}
+      MediaItem playback;
+      try{playback=discPlayback();}catch(Exception unavailable){playback=cueMedia.visible(null,System.nanoTime());}
+      String playbackSong=playback==null?null:playback.getPath();
       DrawCover selected=frame.drawCover(drawSong,playbackSong,motion.exposed());
       if(selected==null)return Unit.INSTANCE;
       var motionStyle=frame.motion.style();
@@ -914,16 +1374,16 @@ public final class CdPageProbePlugin extends SpwPlugin {
       Object painter=selected.painter();
       var timing=frame.entryTiming;
       boolean firstPaint=frame.lastPainted!=painter;
-      boolean firstReveal=!frame.revealMeasured&&selected.exposed()>0&&amount>0;
+      boolean firstReveal=discVisible&&!frame.revealMeasured&&selected.exposed()>0&&amount>0;
       var phase=frame.motion.phase();
       boolean measureEntry=!frame.slowEntryDrawLogged
           &&(phase==DiscTransition.Phase.COVER||phase==DiscTransition.Phase.OPENING);
-      boolean measureSpin=display.rotate()&&amount>0&&!frame.spinMeasured
+      boolean measureSpin=discVisible&&display.rotate()&&amount>0&&!frame.spinMeasured
           &&(phase==DiscTransition.Phase.OPENING||phase==DiscTransition.Phase.OPEN);
       long started=firstPaint||firstReveal||measureEntry||measureSpin||timing!=null?System.nanoTime():0;
       long reflectionNanos=0;
       try{
-       discRevision.getValue(); // Observe async image publication, including same-song file replacement.
+       if(discVisible)discRevision.getValue(); // Includes same-song disc image replacement.
        signatureRevision.getValue();
        LocalDiscService<DiscImage> service=localDiscs;
        var album=frame.observedAlbum.getValue();
@@ -936,31 +1396,42 @@ public final class CdPageProbePlugin extends SpwPlugin {
        DiscImage cover=selected.cover();
        var bounds=cover==null||display.trimCover()==CoverWhiteBorders.Mode.OFF?null:cover.coverBounds(display.trimCover());
        boolean trim=bounds!=null;
-       float aspect=cover==null?1f:trim?bounds.displayAspect():cover.aspect();
-       var framing=cover==null?null:display.framingFor(album,style);
+       float aspect=cover==null?(caseLayout?RootRenderer.painterAspect(painter):1f):trim?bounds.displayAspect():cover.aspect();
+       var framing=!discVisible||cover==null?null:display.framingFor(album,style);
        var framedBounds=framing==null?null:cover.labelBounds(framing.crop());
        float framedAspect=framedBounds==null?aspect:(float)framedBounds.width()/framedBounds.height();
+       boolean discHidden=(caseLayout?motion.exposed():selected.exposed())==0;
        var cdCache=generatedCdRaster;
-       var cdKey=style==DiscSettings.Style.CD&&cover==frame.ownedCover
-           ?GeneratedCdRaster.Key.of(cover,framedBounds==null?bounds:framedBounds,framedAspect,RootRenderer.discRadius(plan.side(),aspect,trim)*2,framing):null;
+       var cdKey=discVisible&&style==DiscSettings.Style.CD&&cover==frame.ownedCover
+           ?GeneratedCdRaster.Key.of(cover,framedBounds==null?bounds:framedBounds,framedAspect,
+               caseLayout?JewelCaseRenderer.discDiameter(plan.side()):RootRenderer.discRadius(plan.side(),aspect,trim)*2,framing):null;
        frame.cdRasterDrawn=false;
-       if(selected.exposed()==0||cdKey==null)frame.cdRasterChoice=null;
+       if(discVisible&&(discHidden||cdKey==null))frame.cdRasterChoice=null;
        var reelCache=reelRasters;
        var tapeCache=reelTapeRaster;
        var vinylCache=vinylSurfaceRaster;
        frame.rasterDrawn=false;
        frame.tapeRasterDrawn=false;
        frame.vinylRasterDrawn=false;
-       if(selected.exposed()==0||!style.vinyl())frame.vinylRasterChoice=null;
-       if(selected.exposed()==0||style!=DiscSettings.Style.REEL)frame.reelRasterChoice=null;
-       if(selected.exposed()==0||!style.reel())frame.tapeRasterSelected=false;
-       RootRenderer.Disc disc=new RootRenderer.Disc(){
+       if(discVisible&&(discHidden||!style.vinyl()))frame.vinylRasterChoice=null;
+       if(discVisible&&(discHidden||style!=DiscSettings.Style.REEL))frame.reelRasterChoice=null;
+       if(discVisible&&(discHidden||!style.reel()))frame.tapeRasterSelected=false;
+       final MediaItem activeItem=playback;
+       final String readyCoverSong=selected.exposed()>0?drawSong:null;
+       RootRenderer.Disc disc=discVisible?new RootRenderer.Disc(){
         @Override public boolean draw(androidx.compose.ui.graphics.drawscope.DrawScope target,float cx,float cy,float diameter){
-         // Resolve custom artwork before offering any generated disc.
-         try{if(service==null||service.drawResolved(drawSong,image->image.draw(target,cx,cy,diameter)))return true;}
+         try{
+          return service==null||service.drawResolved(drawSong,image->image.draw(target,cx,cy,diameter));
+         }
          catch(Exception error){report("LOCAL_CD_DRAW_ERROR "+error.getClass().getSimpleName());return true;}
-         return style==DiscSettings.Style.REEL
-             &&frame.drawPreparedReel(reelCache,reelColor,angle,target,cx,cy,diameter);
+        }
+        @Override public RootRenderer.LocalFace localFace(androidx.compose.ui.graphics.drawscope.DrawScope target,
+            float cx,float cy,float diameter)throws Exception{
+         return caseLayout?frame.drawCaseDisc(service,readyCoverSong,activeItem,image->image.draw(target,cx,cy,diameter))
+             :RootRenderer.Disc.super.localFace(target,cx,cy,diameter);
+        }
+        @Override public boolean drawReelFace(androidx.compose.ui.graphics.drawscope.DrawScope target,float cx,float cy,float diameter){
+         return frame.drawPreparedReel(reelCache,reelColor,angle,target,cx,cy,diameter);
         }
         @Override public boolean drawCoverCd(androidx.compose.ui.graphics.drawscope.DrawScope target,float cx,float cy,float diameter){
          return cdKey!=null&&frame.drawPreparedCd(cdCache,cdKey,target,cx,cy,diameter);
@@ -971,14 +1442,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
         @Override public boolean drawReelTape(androidx.compose.ui.graphics.drawscope.DrawScope target,float radius){
          return frame.drawPreparedReelTape(tapeCache,target,radius);
         }
-       };
+       }:null;
        var canvas=scope.getDrawContext().getCanvas();canvas.save();
        try{
         float travel=DiscExposure.fraction(amount)*.5f;
-        float offset=plan.side()*travel*motion.centered();
-        float pivot=plan.side()*(.5f+travel-travel*motion.centered());
+        float offset=caseLayout?0:plan.side()*travel*motion.centered();
+        float pivot=caseLayout?plan.width()*.5f:plan.side()*(.5f+travel-travel*motion.centered());
+        var origin=frame.drawOrigin(viewport);
+        var translation=origin==null?null:CoverHandoff.translationFrom(origin.bounds(),plan);
         var handoff=frame.coverHandoff;
-        if(handoff==null&&(phase==DiscTransition.Phase.WAITING||phase==DiscTransition.Phase.COVER)){
+        if(handoff==null&&(phase==DiscTransition.Phase.WAITING||phase==DiscTransition.Phase.COVER
+            ||(caseLayout&&phase==DiscTransition.Phase.OPENING))){
          // Use the same outgoing bounds for scaling and translation.
          if(origin==null)handoff=frame.measureCoverHandoff(painter,plan.side(),aspect);
          else{
@@ -987,8 +1461,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
          }
          frame.coverHandoff=handoff;
         }
-        float shrink=CoverHandoff.remaining(motion.scale());
-        boolean returningCover=shrink>0&&cover!=null&&origin!=null&&frame.preparingNativeReturn.getValue();
+        float shrink=DiscTransition.coverReturnFraction(motion.scale());
+        boolean returningCover=shrink>0&&origin!=null&&(cover!=null||caseLayout)&&frame.preparingNativeReturn.getValue();
         // The native slot survives a song change. Fit the current artwork to
         // that slot even if its aspect ratio or the Canvas size changed.
         var alignment=frame.returnAdjustment.getValue();
@@ -996,12 +1470,14 @@ public final class CdPageProbePlugin extends SpwPlugin {
         float scale=handoff==null?motion.scale():handoff.animatedScale(shrink);
         float coverRadius=CoverHandoff.coverCornerRadius(scale,density.getDensity());
         boolean hoverReady=frame.hoverReady();
+        boolean hasRear=caseLayout&&frame.hasRearArtwork(playback);
+        boolean showRear=discVisible&&hasRear&&frame.caseRearShown.getValue();
         frame.coverLayer.nativeScale=handoff==null?DiscTransition.COVER_START_SCALE:handoff.scale();
-        frame.coverLayer.tilt=hoverReady||phase==DiscTransition.Phase.CLOSING
+        frame.coverLayer.tilt=(!caseLayout||frame.caseCover.getValue())&&(hoverReady||phase==DiscTransition.Phase.CLOSING)
             ?frame.coverTilt.getValue():CoverHover.Tilt.FLAT;
         if(hoverReady){
          float width=RootRenderer.fittedWidth(plan.side(),aspect),height=RootRenderer.fittedHeight(plan.side(),aspect);
-         frame.coverHover.bounds(offset+(plan.side()-width)*.5f,(plan.side()-height)*.5f,width,height);
+         frame.coverHover.bounds((caseLayout?0:offset)+(plan.side()-width)*.5f,(plan.side()-height)*.5f,width,height);
         }
         canvas.translate(offset+pivot,plan.side()*.5f);
         canvas.scale(scale,scale);
@@ -1014,7 +1490,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
         boolean continuingSignature=signature!=null&&signature.continuing();
         if(signature!=null)frame.signatureFade.bind(signature.presentation(),signature.artwork());
         var signaturePhase=CoverSignatureFade.playbackPhase(phase,frame.motion.pageEntryAnimating(),continuingSignature);
-        boolean showingSignature=CoverSignatureFade.settled(signaturePhase,coverOnly);
+        boolean showingSignature=(!caseLayout||orbitTravel>0||frame.caseCover.getValue()&&!showRear)
+            &&CoverSignatureFade.settled(signaturePhase,coverOnly);
         // The waiting cover can carry the same signature while the new track's cover loads.
         boolean matchingCover=cover!=null&&(cover==frame.ownedCover||(continuingSignature&&cover==frame.pendingCover));
         var signatureArtwork=showingSignature&&signature!=null&&matchingCover&&!frame.fallbackActive?signature.artwork():null;
@@ -1026,6 +1503,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
         var signatureReveal=closing||selected.outgoing()?null:frame.signatureFade.sample(signaturePhase,coverOnly,signatureReady,
             revealStyle,animateSignature,signatureNow);
         RootRenderer.Source source=cover==null?null:new RootRenderer.Source(){
+         @Override public boolean opaqueCover(){return cover.opaqueCover();}
          public void draw(androidx.compose.ui.graphics.drawscope.DrawScope target,float w,float h)throws Exception{
           if(trim)cover.drawTrimmedCover(target,w,h,bounds);else cover.drawCover(target,w,h);
          }
@@ -1045,8 +1523,9 @@ public final class CdPageProbePlugin extends SpwPlugin {
               (target,w,h)->cover.drawTrimmedCover(target,w,h,framedBounds),framedAspect,framing);
          }
         };
-        float exposed=selected.exposed();
-        if(service!=null&&drawSong!=null&&Objects.equals(drawSong,playbackSong)){
+        float exposed=caseLayout?motion.exposed():selected.exposed();
+        if(caseLayout&&frame.jewelCase==null)frame.jewelCase=takeCaseRenderer();
+        if(discVisible&&service!=null&&drawSong!=null&&Objects.equals(drawSong,playbackSong)){
          if(exposed==0&&amount>0&&!frame.motion.closing()&&!frame.motion.finished()){
           var status=service.artworkStatus(drawSong);
           if(cdCache!=null&&cdKey!=null&&status.resolved()&&status.fileName()==null)cdCache.prepare(cdKey);
@@ -1054,13 +1533,34 @@ public final class CdPageProbePlugin extends SpwPlugin {
               ComposeHostBindings::path,()->status);
          }
         }
-        if(cover!=null)RootRenderer.paint(scope,aspect,source,disc,ComposeHostBindings::path,exposed,amount,front,frame.frontDiscLayer,angle,style,vinylColor,trim,reelColor,frame.coverLayer,coverRadius);
+        if(caseLayout){
+         var booklet=frame.caseAlbum.getValue();
+         var current=frame.caseCurrent.getValue();
+         var artwork=source==null?RootRenderer.painterSource(painter,()->rawSource.set(true),()->rawSource.remove(),frame.fallbackActive):source;
+         float viewerCenterY=orbitArea.centerY()-plan.top();
+         if(discVisible){
+          var closingForOrbit=orbitTravel>0
+              ?JewelCaseOrbit.Closing.at(orbitTravel,plan.side(),orbitScale.home(),viewerCenterY):null;
+          float lid=closingForOrbit==null?exposed:exposed*closingForOrbit.progress();
+          frame.jewelCase.draw(scope,artwork,disc,frame.coverLayer,plan.side(),aspect,coverRadius,lid,angle,
+              style,vinylColor,reelColor,booklet,current,frame.caseFrame.getValue(),frame.caseCover.getValue(),
+              lid>.5f?frame.sheetControls(hasRear,display.trimCover()):JewelCaseRenderer.SheetControls.BOOKLET,
+              hasRear,showRear,lid==1f?frame.sheetHint(hasRear):null,
+              casePage(frame,booklet),frame.casePageSize,closingForOrbit,sheetIcons);
+         }else{
+          var view=JewelCaseOrbit.viewAt(orbitTravel,frame.orbitPose.getValue());
+          frame.jewelCase.drawOrbit(scope,artwork,plan.width(),plan.side(),aspect,view,orbitScale.at(view.zoom()),
+              viewerCenterY,JewelCaseBooklet.spineTitle(booklet,current),hasRear);
+         }
+        }else if(cover!=null)RootRenderer.paint(scope,aspect,source,disc,ComposeHostBindings::path,exposed,amount,front,frame.frontDiscLayer,angle,style,vinylColor,trim,reelColor,frame.coverLayer,coverRadius);
         else RootRenderer.draw(scope,painter,()->rawSource.set(true),()->rawSource.remove(),disc,exposed,amount,front,frame.frontDiscLayer,angle,frame.fallbackActive,style,vinylColor,reelColor,frame.coverLayer,coverRadius);
         float gap=4*density.getDensity();
         float reflectedHeight=Math.max(0,plan.height()-plan.side()-gap);
-        if(reflectedHeight>0||returningCover){
+        boolean mirrorClosedCover=caseLayout&&discVisible&&exposed<.14f;
+        if((!caseLayout||mirrorClosedCover)&&(reflectedHeight>0||returningCover)){
          var band=ReflectionRenderer.returning(plan.side(),RootRenderer.fittedHeight(plan.side(),aspect),
              reflectedHeight,gap,returningCover?shrink:0);
+         if(mirrorClosedCover)band=new ReflectionRenderer.Band(band.edge(),band.gap(),band.height(),band.opacity()*(1-exposed/.14f));
          // The recording layer allows out-of-bounds paint like the native cover.
          // Limit the longer return reflection in viewport coordinates without relayout.
          float translatedY=returningCover?(translation.y()+alignment.y())*shrink:0f;
@@ -1079,17 +1579,25 @@ public final class CdPageProbePlugin extends SpwPlugin {
           }
           float reflected=mirrorExposure;
           if(timing!=null&&reflected>0)timing.discReflection(started);
-          frame.reflection.draw(scope,reflected==0?plan.side():plan.width(),band,clipBottom,()->{
-           if(cover!=null)RootRenderer.paint(scope,aspect,source,disc,ComposeHostBindings::path,reflected,amount,front,frame.frontDiscLayer,angle,style,vinylColor,trim,reelColor,frame.coverLayer,coverRadius);
+          frame.reflection.draw(scope,caseLayout||reflected!=0?plan.width():plan.side(),band,clipBottom,()->{
+           if(mirrorClosedCover){
+            var artwork=source==null?RootRenderer.painterSource(painter,()->rawSource.set(true),()->rawSource.remove(),frame.fallbackActive):source;
+            canvas.save();
+            try{
+             canvas.translate(plan.side()*.5f,0);
+             RootRenderer.paintCaseCover(scope,artwork,ComposeHostBindings::path,plan.side(),aspect,frame.coverLayer,coverRadius);
+            }finally{canvas.restore();}
+           }else if(cover!=null)RootRenderer.paint(scope,aspect,source,disc,ComposeHostBindings::path,reflected,amount,front,frame.frontDiscLayer,angle,style,vinylColor,trim,reelColor,frame.coverLayer,coverRadius);
            else RootRenderer.draw(scope,painter,()->rawSource.set(true),()->rawSource.remove(),disc,reflected,amount,front,frame.frontDiscLayer,angle,frame.fallbackActive,style,vinylColor,reelColor,frame.coverLayer,coverRadius);
           });
          }catch(Exception error){report("REFLECTION_ERROR "+error.getClass().getSimpleName());}
          finally{if(reflectionStarted!=0)reflectionNanos=System.nanoTime()-reflectionStarted;}
         }
         if(returningCover&&shrink==1f&&exposed==0f)
-         frame.drawnReturn=new CoverHandoff.ReturnFrame(alignment,CoverHandoff.translationAt(translation,alignment,shrink));
+         frame.drawnReturn=CoverHandoff.ReturnFrame.painted(plan,scale,alignment,CoverHandoff.translationAt(translation,alignment,shrink));
        }finally{canvas.restore();}
-       if(selected.exposed()==motion.exposed())frame.drawnEntryPose=motion;
+       if(discVisible&&selected.exposed()>0)frame.paintedSpinAngle=playbackAngle;
+       if(caseLayout||selected.exposed()==motion.exposed())frame.drawnEntryPose=motion;
        if(timing!=null){
         timing.paint(phase,started,System.nanoTime()-started,reflectionNanos);
         if(phase==DiscTransition.Phase.OPEN){
@@ -1132,6 +1640,20 @@ public final class CdPageProbePlugin extends SpwPlugin {
       }catch(Throwable error){frame.clearEntryTiming();frame.clearCover();frame.passPainter.setValue(null);frame.rejectedSource.setValue(painter);HostCoverBridge.invalidate(frame.nativeRoot);report("SELF_DRAW_SOURCE_ERROR native fallback until a fresh source: "+error.getClass().getSimpleName());}
       return Unit.INSTANCE;
      },c,0);
+     c.startReplaceGroup(0x43444f49);
+     if(inspect){
+      var input=CanvasWidget.position(plan.left(),orbitArea.top(),plan.width(),orbitArea.height(),density.getDensity());
+      SpacerKt.Spacer(OrbitGestures.attach(input,plan.side(),change->{
+       if(frame.orbitShown.getValue()&&frame.orbitTravel.getValue()==1f)
+        frame.orbitPose.setValue(change.apply(frame.orbitPose.getValue()));
+      }),c,0);
+     }
+     c.endReplaceGroup();
+     c.startReplaceGroup(0x4344434a);
+     if(caseLayout&&(frame.caseControlsReady.getValue()||frame.orbitShown.getValue())&&!frame.retainingReturn.getValue()
+         &&frame.ready.getValue()&&!frame.failed&&frame.passPainter.getValue()!=null
+         &&!frame.motion.closing())caseControls(c,frame,plan,orbitArea,density.getDensity(),display.trimCover());
+     c.endReplaceGroup();
      c.startReplaceGroup(0x43444546);
      var entryRequest=frame.entryFrameRequest.getValue();
      if(entryRequest!=null)
@@ -1147,6 +1669,142 @@ public final class CdPageProbePlugin extends SpwPlugin {
    c.endReplaceGroup();return Unit.INSTANCE;
   },composer,0,0);
   composer.endReplaceGroup();
+ }
+ private static int casePage(Frame frame,JewelCaseBooklet.Album album){
+  int last=album==null?0:Math.max(0,(album.rows().size()-1)/frame.casePageSize);
+  return Math.min(frame.casePage.getValue(),last);
+ }
+ private void caseControls(Composer c,Frame frame,SelfDrawLayout plan,SelfDrawLayout.OrbitArea orbitArea,
+     float density,CoverWhiteBorders.Mode trim)throws Exception{
+  boolean inspect=frame.orbitShown.getValue();
+  if(OrbitGestures.available())orbitControls(c,frame,plan,orbitArea,density,inspect);
+  if(inspect||frame.orbitAwayFromCase.getValue())return;
+  var album=frame.caseAlbum.getValue();
+  var current=frame.caseCurrent.getValue();
+  int page=casePage(frame,album);
+  boolean cover=frame.caseCover.getValue(),rear=frame.caseRearShown.getValue();
+  boolean hasRear=frame.hasRearArtwork(current);
+  String coverLabel=JewelCaseRenderer.toggleLabel(cover),rearLabel=JewelCaseRenderer.rearLabel(rear,cover);
+  float side=plan.side();
+  c.startReplaceGroup(0x43444849);
+  String hint=frame.sheetHint(hasRear);
+  if(hint!=null){
+   float right=JewelCaseRenderer.HINT_RIGHT-(hasRear?JewelCaseRenderer.TOGGLE_W:0);
+   float left=right-.19f;
+   var bounds=CanvasWidget.position(plan.left()+left*side,plan.top()+JewelCaseRenderer.TOGGLE_TOP*side,
+       (right-left)*side,JewelCaseRenderer.TOGGLE_H*side,density);
+   SaltControls.hint(bounds,hint,JewelCaseRenderer.HINT_SIZE*side/density,true,
+       frame.sheetControls(hasRear,trim).forHint(hint),c,0);
+  }
+  c.endReplaceGroup();
+  sheetToggle(c,plan,density,JewelCaseRenderer.TOGGLE_X,coverLabel,
+      frame.caseToggleHovered,()->{
+       frame.resetCoverHover();frame.caseRearShown.setValue(false);frame.caseCover.setValue(!cover);
+       CanvasWidget.requestDraw(frame.widgetRoot);
+      });
+  c.startReplaceGroup(0x43444241);
+  if(hasRear)sheetToggle(c,plan,density,JewelCaseRenderer.REAR_TOGGLE_X,rearLabel,
+      frame.caseRearHovered,frame::toggleRear);
+  c.endReplaceGroup();
+  if(rear||cover||album==null)return;
+  int count=frame.casePageSize;
+  float height=JewelCaseRenderer.rowHeight(count);
+  for(int i=0;i<count&&i+page*count<album.rows().size();i++){
+   var row=album.rows().get(i+page*count);
+   c.startReplaceGroup(0x43445000+i);
+   if(JewelCaseBooklet.playable(row,current))
+    caseButton(c,plan,density,JewelCaseRenderer.ROW_X,JewelCaseRenderer.ROW_TOP+i*height,
+        JewelCaseRenderer.ROW_RIGHT-JewelCaseRenderer.ROW_X,height,row.title(),true,null,0,()->{
+     if(frame.caseAlbum.getValue()!=album||frame.motion.closing())return;
+     try{bookletQueue.play(frame.caseOwner,album,row);}
+     catch(RuntimeException|LinkageError error){report("CASE_BOOKLET_PLAY_ERROR "+error.getClass().getSimpleName());}
+    });
+   c.endReplaceGroup();
+  }
+  c.startReplaceGroup(0x43445047);
+  if(album.rows().size()>count){
+   float size=JewelCaseRenderer.PAGE_H*side/density*.66f;
+   caseButton(c,plan,density,JewelCaseRenderer.PREV_X,JewelCaseRenderer.PAGE_TOP,
+       JewelCaseRenderer.PAGE_W,JewelCaseRenderer.PAGE_H,"上一页",page>0,
+       ChevronLeftKt.getChevronLeft(Icons.Outlined.INSTANCE),size,()->frame.casePage.setValue(page-1));
+   caseButton(c,plan,density,JewelCaseRenderer.NEXT_X,JewelCaseRenderer.PAGE_TOP,
+       JewelCaseRenderer.PAGE_W,JewelCaseRenderer.PAGE_H,"下一页",(page+1)*count<album.rows().size(),
+       ChevronRightKt.getChevronRight(Icons.Outlined.INSTANCE),size,()->frame.casePage.setValue(page+1));
+  }
+  c.endReplaceGroup();
+ }
+ private static void sheetToggle(Composer c,SelfDrawLayout plan,float density,float x,String label,
+     MutableState<Boolean> hover,Runnable action)throws Exception{
+  Modifier modifier=caseControl(plan,density,x,JewelCaseRenderer.TOGGLE_TOP,
+      JewelCaseRenderer.TOGGLE_W,JewelCaseRenderer.TOGGLE_H,label);
+  Runnable enter=()->hover.setValue(true);
+  modifier=CanvasWidget.hover(modifier,point->enter.run(),enter,()->hover.setValue(false));
+  // The lid already carries the icon. Attach only the stationary SaltUI hit area.
+  SaltControls.button(modifier,controlAction(action),true,(composer,flag)->Unit.INSTANCE,c,0);
+ }
+ private void orbitControls(Composer c,Frame frame,SelfDrawLayout plan,SelfDrawLayout.OrbitArea orbitArea,
+     float density,boolean inspect)throws Exception{
+  float room=OrbitControl.SIDE_ROOM*density,left=plan.left()-room;
+  float width=plan.width()+2*room,height=OrbitControl.HEIGHT*density;
+  float top=inspect?orbitArea.controlsTop():OrbitControl.rowTop(plan.top(),density);
+  float hit=OrbitControl.HIT_WIDTH*density;
+  var hovered=frame.orbitHovered.getValue();
+  c.startReplaceGroup(0x43444f48);
+  if(hovered!=null&&hovered.visible(inspect)){
+   var hint=hovered.hint(width,height,density);
+   var bounds=CanvasWidget.position(left+hint.x(),top,hint.width(),height,density);
+   SaltControls.hint(bounds,hovered.label,14,hint.alignment()==org.jetbrains.skia.paragraph.Alignment.RIGHT,SheetInk.DEFAULT,c,0);
+  }
+  c.endReplaceGroup();
+  for(var control:OrbitControl.values()){
+   if(!control.visible(inspect))continue;
+   Runnable action=switch(control){
+    case ENTER->()->frame.showOrbit(true);
+    case RESET->()->frame.orbitPose.setValue(JewelCaseOrbit.HOME);
+    case RETURN->()->frame.showOrbit(false);
+   };
+   float x=left+control.centerX(width,density)-hit*.5f;
+   Modifier button=describeControl(CanvasWidget.position(x,top,hit,height,density),control.label);
+   Runnable enter=()->frame.orbitHovered.setValue(control);
+   button=CanvasWidget.hover(button,point->enter.run(),enter,()->{
+    if(frame.orbitHovered.getValue()==control)frame.orbitHovered.setValue(null);
+   });
+   c.startReplaceGroup(0x43444f41+control.ordinal());
+   SaltControls.button(button,controlAction(action),true,(composer,flag)->{
+    if(control==OrbitControl.ENTER){
+     CanvasKt.Canvas(SaltControls.glyphSize(OrbitControl.ENTRY_SIZE),scope->{
+      var renderer=frame.jewelCase;
+      if(renderer!=null)try{renderer.orbitEntryMark(scope,density);}
+      catch(Exception unavailable){report("CASE_CONTROL_DRAW_ERROR "+unavailable.getClass().getSimpleName());}
+      return Unit.INSTANCE;
+     },composer,0);
+    }else SaltControls.icon(control==OrbitControl.RESET?RefreshKt.getRefresh(Icons.Rounded.INSTANCE):null,
+        OrbitControl.ICON_SIZE,true,composer,0);
+    return Unit.INSTANCE;
+   },c,0);
+   c.endReplaceGroup();
+  }
+ }
+ private static void caseButton(Composer c,SelfDrawLayout plan,float density,float x,float y,float width,float height,
+     String label,boolean enabled,ImageVector image,float iconSize,Runnable action)throws Exception{
+  var modifier=caseControl(plan,density,x,y,width,height,label);
+  SaltControls.button(modifier,controlAction(action),enabled,(composer,flag)->{
+   if(image!=null)SaltControls.icon(image,iconSize,enabled,composer,0);
+   return Unit.INSTANCE;
+  },c,0);
+ }
+ private static Function0<Unit> controlAction(Runnable action){
+  return ()->{action.run();return Unit.INSTANCE;};
+ }
+ private static Modifier caseControl(SelfDrawLayout plan,float density,float x,float y,float width,float height,String label)throws Exception{
+  float side=plan.side();
+  return describeControl(CanvasWidget.position(plan.left()+x*side,plan.top()+y*side,width*side,height*side,density),label);
+ }
+ private static Modifier describeControl(Modifier modifier,String label){
+  return SemanticsModifierKt.semantics(modifier,false,properties->{
+   SemanticsPropertiesKt.setContentDescription(properties,label);
+   return Unit.INSTANCE;
+  });
  }
  private Frame find(Object painter,long drawSize){
   List<Frame> current=new ArrayList<>();
@@ -1196,7 +1854,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
  private DiscAppearanceDialog.PlayingArtwork playingArtwork(){
   if(!FramingAlbumLibrary.canReadLibrary())return new DiscAppearanceDialog.PlayingArtwork(null,
       new DiscSettings.ArtworkSource("未授予曲库读取权限"));
-  var item=WorkshopApi.playback().getCurrentMediaItem();
+  var item=currentPlaybackSample().item();
   var album=albumKey(item);
   return new DiscAppearanceDialog.PlayingArtwork(album,artworkSource(item==null?null:item.getPath(),album));
  }
@@ -1266,13 +1924,19 @@ public final class CdPageProbePlugin extends SpwPlugin {
   }
   if(localDiscs!=null)localDiscs.setNames(value.localNames());
   displaySettings.setValue(value);
+  if(value.amount()==0||value.motionStyle()!=DiscMotionStyle.JEWEL_CASE)discardPreparedCase();
   report("DISC_SETTINGS amount="+value.amount()+" front="+value.front()+" rotate="+value.rotate()+" vinyl="+value.vinyl()
       +" motion="+value.motionStyle());
  }
  private void observeSources(){
   if(!running)return;
   try{
-   var item=WorkshopApi.playback().getCurrentMediaItem();
+   if(!coverStatusAttempted)installCoverStatus();
+   var sample=currentPlaybackSample();
+   if(!sample.available())return;
+   var raw=sample.item();
+   String cueSnapshot=CuePlaybackTrack.snapshot();
+   var item=cueMedia.observe(raw,cueSnapshot,System.nanoTime());
    String song=item==null?null:item.getPath();
    var album=albumKey(item);
    var preview=playingPreview;
@@ -1284,7 +1948,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     preview.request(entry);
    }
    if(localDiscs!=null)localDiscs.request(song);
-   requestSignature(item,song,CuePlaybackTrack.snapshot());
+   requestSignature(item,song,cueSnapshot);
    boolean changed=false;
    boolean entryVisible=false;
    synchronized(frames){for(var it=frames.iterator();it.hasNext();){
@@ -1294,7 +1958,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     if((frame.secondary||primaryVisible)&&frame.nativeRoot!=null&&frame.nativeRoot.isAttached()){
      // Remember native painter identities while the lyrics page is visible.
      // A click during a track crossfade can then quarantine the old painter.
-     changed|=frame.observe(song,album);
+     changed|=frame.observe(song,album)&&frame.secondary;
      // Bootstrap only when enabled after the host's last completed read.
      // One host refresh per unknown track; never repeat or infer absence by timeout.
      if(frame.secondary&&coverStatus!=null&&frame.observedSource==null&&frame.ownedCover==null&&coverAvailability.refreshNeeded(song,System.nanoTime()))coverStatus.refreshCurrent();
@@ -1305,6 +1969,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     var wholeReel=reelRasters;
     var tape=reelTapeRaster;
     var settings=displaySettings.getValue();
+    if(settings.amount()>0&&settings.motionStyle()==DiscMotionStyle.JEWEL_CASE)prepareCaseRenderer();
     var appearance=settings.appearanceFor(album);
     var vinyl=vinylSurfaceRaster;
     if(vinyl!=null&&settings.amount()>0&&appearance.style().vinyl()){
@@ -1328,6 +1993,36 @@ public final class CdPageProbePlugin extends SpwPlugin {
    report("RENDER_WARMUP_SKIPPED "+unavailable.getClass().getSimpleName());
   }
  }
+ private synchronized void prepareCaseRenderer(){
+  if(!running||preparedJewelCase!=null||caseRendererWarmupFailed)return;
+  long started=System.nanoTime();
+  try{
+   preparedJewelCase=newCaseRenderer();
+   report("CASE_RENDER_WARMUP elapsedUs="+elapsedMicros(started));
+  }catch(RuntimeException|LinkageError unavailable){
+   caseRendererWarmupFailed=true;
+   report("CASE_RENDER_WARMUP_SKIPPED "+unavailable.getClass().getSimpleName());
+  }
+ }
+ private synchronized JewelCaseRenderer takeCaseRenderer(){
+  if(preparedJewelCase==null){
+   var renderer=newCaseRenderer();
+   caseRendererWarmupFailed=false;
+   return renderer;
+  }
+  var renderer=preparedJewelCase;
+  preparedJewelCase=null;
+  return renderer;
+ }
+ private JewelCaseRenderer newCaseRenderer(){
+  if(jewelCaseMaterial==null)jewelCaseMaterial=new JewelCaseMaterial();
+  return new JewelCaseRenderer(jewelCaseMaterial);
+ }
+ private synchronized void discardPreparedCase(){
+  closeResource("prepared-case",preparedJewelCase);
+  preparedJewelCase=null;
+  caseRendererWarmupFailed=false;
+ }
  private void requestSignature(MediaItem item,String song,String cueSnapshot){
   if(signatures==null)return;
   if(item==null||song==null){
@@ -1339,19 +2034,28 @@ public final class CdPageProbePlugin extends SpwPlugin {
   signatures.request(new CoverSignature.Track(song,segment==null?null:segment.startFrame(),item.getAlbum(),
       segment==null?item.getArtist():segment.artist(),item.getAlbumArtist(),segment==null?null:segment.albumArtist()));
  }
+ private void resumeAnimationClock(){
+  var clock=animationClock;
+  if(clock!=null&&clock.getDelay()!=ACTIVE_FRAME_MS){
+   clock.setDelay(ACTIVE_FRAME_MS);
+   clock.setInitialDelay(ACTIVE_FRAME_MS);
+   clock.restart();
+  }
+ }
  private void animateFrames(){
   if(!running)return;
   long now=System.nanoTime();
-  MediaItem item=null;
-  boolean playbackAvailable=true;
-  try{item=WorkshopApi.playback().getCurrentMediaItem();}
-  catch(Exception unavailable){playbackAvailable=false;}
+  var sample=currentPlaybackSample();
+  boolean playbackAvailable=sample.available();
+  MediaItem item=sample.item();
+  String cueSnapshot=playbackAvailable?CuePlaybackTrack.snapshot():null;
+  if(playbackAvailable)item=cueMedia.observe(item,cueSnapshot,now);
   String song=item==null?null:item.getPath();
   var album=albumKey(item);
-  String cueSnapshot=playbackAvailable?CuePlaybackTrack.snapshot():null;
+  var caseAlbum=confirmedCaseAlbum(item);
   if(playbackAvailable&&localDiscs!=null){localDiscs.request(song);localDiscs.resolveSlowLookup(song);}
   if(playbackAvailable)requestSignature(item,song,cueSnapshot);
-  boolean sourceChanged=false;
+  boolean sourceChanged=false,activeFrame=false;
   var display=displaySettings.getValue();
   boolean rotate=display.rotate();
   Boolean playing=null;
@@ -1361,37 +2065,45 @@ public final class CdPageProbePlugin extends SpwPlugin {
    // host is still moving from/to the mini player (including interrupted gestures).
    // Composition and timer must sample the same visibility predicate. A short
    // native-node detach during AnimatedContent is not a sheet close/reopen.
+   if(frame.holdWindowPresentation(now))continue;
    boolean visible=frame.presentationVisible();
+   activeFrame|=visible;
    frame.syncVisibility(visible);
+   if(visible&&frame.suppressionApplied&&frame.orbitFrameTime==0&&frame.motion.phase()==DiscTransition.Phase.OPEN
+       &&frame.jewelCase!=null&&frame.jewelCase.titleFrameDue(now))CanvasWidget.requestDraw(frame.widgetRoot);
    if(!playbackAvailable){
     // Keep the current track until the host answers. Page return has its own clock.
     frame.freezeRotation(now);
-    if(visible&&(frame.motion.closing()||frame.preparingNativeReturn.getValue()))frame.advanceMotion(now);
+    if(visible&&(frame.orbitFrameTime!=0||frame.motion.closing()||frame.preparingNativeReturn.getValue()))frame.advanceFromTimer(now);
     continue;
    }
-   if(!visible){frame.rotationAngle.setValue(frame.rotation.sample(song,rotate,false,false,now));continue;}
+   Object rotationTrack=frame.rotationTrack(song,caseAlbum);
+   if(!visible){frame.rotationAngle.setValue(frame.rotation.sample(rotationTrack,rotate,false,false,now));continue;}
    frame.refreshReady();
    if(frame.nativeRoot==null||!frame.nativeRoot.isAttached()){
-    if(frame.motion.closing()||frame.preparingNativeReturn.getValue())frame.advanceMotion(now);
+    if(frame.orbitFrameTime!=0||frame.motion.closing()||frame.preparingNativeReturn.getValue())frame.advanceFromTimer(now);
     else if(frame.hoverFrameRequest.getValue()!=null||frame.coverTilt.getValue()!=CoverHover.Tilt.FLAT)frame.resetCoverHover();
-    frame.rotationAngle.setValue(frame.rotation.sample(song,rotate,false,false,now));continue;
+    frame.rotationAngle.setValue(frame.rotation.sample(rotationTrack,rotate,false,false,now));continue;
    }
    try{
     if(frame.entryTiming!=null)frame.entryTiming.clock(now);
     frame.motion.setSpeed(display.motionSpeed());
     if(frame.motion.phase()==DiscTransition.Phase.IDLE){frame.enterMotion(true);frame.pose.setValue(frame.motion.pose());}
-    sourceChanged|=frame.observe(song,album);
+    if(frame.transitionCover(song)==null||!Objects.equals(album,frame.observedAlbum.getValue()))
+     sourceChanged|=frame.observe(song,album);
+    frame.refreshCase(item,cueSnapshot,now);
     boolean switched=frame.trackGate.observe(song,now);
     boolean cueChanged=frame.cueTrack.changed(song,cueSnapshot);
-    if((switched||cueChanged)&&!frame.motion.closing()&&!frame.motion.finished()){
-     if(cueChanged){
+    boolean cueEject=cueChanged&&frame.motion.style()!=DiscMotionStyle.JEWEL_CASE;
+    if((switched||cueEject)&&!frame.motion.closing()&&!frame.motion.finished()){
+     if(cueEject){
       frame.trackGate.request(song,now);
       frame.rotation.reset();frame.rotationAngle.setValue(0f);
      }
      frame.clearEntryTiming();
      frame.spinMeasured=false;frame.previousSpinDraw=0;
-     frame.motion.trackChanged();frame.trackPending.setValue(true);frame.pose.setValue(frame.motion.pose());
-     report(cueChanged?"TRACK_ENTRY_PENDING cue=true":"TRACK_ENTRY_PENDING");
+     frame.motion.trackChanged();frame.trackPending.setValue(frame.motion.phase()==DiscTransition.Phase.TRACK_WAIT);frame.pose.setValue(frame.motion.pose());
+     if(frame.trackPending.getValue())report(cueEject?"TRACK_ENTRY_PENDING cue=true":"TRACK_ENTRY_PENDING");
     }
     Object source=frame.passPainter.getValue();
     if(frame.motion.phase()==DiscTransition.Phase.TRACK_WAIT){
@@ -1405,13 +2117,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
     frame.advanceFromTimer(now);
     // The final opening pose can round to the OPEN pose. Compose may coalesce
     // the identical draw; the animation clock must start rotation independently.
+    boolean continuingCase=frame.motion.style()==DiscMotionStyle.JEWEL_CASE
+      &&caseAlbum!=null&&caseAlbum.equals(frame.lastCaseDiscAlbum);
     boolean canRotate=rotate&&display.amount()>0&&song!=null&&frame.motion.phase()==DiscTransition.Phase.OPEN
-      &&frame.ready.getValue()&&source!=null&&frame.pendingCover==null
-      &&(frame.ownedCover!=null||frame.fallbackActive||HostCoverBridge.imageReady(source))&&discResolved(song);
+      &&frame.ready.getValue()&&source!=null&&(continuingCase||(frame.pendingCover==null
+      &&(frame.ownedCover!=null||frame.fallbackActive||HostCoverBridge.imageReady(source))&&discResolved(song)));
     if(canRotate&&playing==null)playing=playbackState.playing(this::report);
-    frame.rotationAngle.setValue(frame.rotation.sample(song,rotate,canRotate&&playing,canRotate,now,display.rotationSpeed().rotationPeriod));
-   }catch(Exception error){frame.rotation.sample(song,rotate,false,false,now);frame.motion.reset();frame.resetCoverHover();frame.clearReturnHandoff();frame.pose.setValue(frame.motion.pose());report("ANIMATION_ERROR "+error.getClass().getSimpleName());}
+    boolean spinning=canRotate&&playing;
+    frame.publishRotation(frame.rotation.sample(rotationTrack,rotate,spinning,canRotate,now,display.rotationSpeed().rotationPeriod),now,spinning);
+   }catch(Exception error){frame.rotation.sample(rotationTrack,rotate,false,false,now);frame.motion.reset();frame.resetCoverHover();frame.clearReturnHandoff();frame.pose.setValue(frame.motion.pose());report("ANIMATION_ERROR "+error.getClass().getSimpleName());}
   }}
+  if(animationClock!=null)animationClock.setDelay(activeFrame?ACTIVE_FRAME_MS:IDLE_FRAME_MS);
   // The faster animation clock may see a new source before sourceObserver.
   // Publish that observation too, so a suppressed cached native layer cannot
   // leave the parent Canvas waiting for a change the observer already missed.
@@ -1419,23 +2135,33 @@ public final class CdPageProbePlugin extends SpwPlugin {
  }
  private DiscSettings.AlbumKey currentAlbumKey(String song){
   if(song==null||song.isBlank())return null;
-  try{
-   var item=WorkshopApi.playback().getCurrentMediaItem();
-   if(item!=null&&Objects.equals(song,item.getPath()))
-    return albumKey(item);
-  }catch(RuntimeException|LinkageError unavailable){ /* Fall back to the current path. */ }
+  var item=currentPlaybackSample().item();
+  if(item!=null&&Objects.equals(song,item.getPath()))return albumKey(item);
   return DiscSettings.AlbumKey.of(null,null,null,0,song);
  }
  private static DiscSettings.AlbumKey albumKey(MediaItem item){
   if(item==null||item.getPath()==null||item.getPath().isBlank())return null;
   return DiscSettings.AlbumKey.of(item.getAlbum(),item.getAlbumArtist(),item.getArtist(),item.getYear(),item.getPath());
  }
+ private static JewelCaseBooklet.Key confirmedCaseAlbum(MediaItem item){
+  if(item==null||item.getPath()==null||item.getPath().isBlank())return null;
+  var key=JewelCaseBooklet.key(item);
+  return key.folder()!=null&&!key.title().isBlank()?key:null;
+ }
  private DiscSettings.VinylColor resolveVinylColor(DiscSettings.VinylColor color,DiscSettings.AlbumKey album,String song){
   if(color!=DiscSettings.VinylColor.RANDOM)return color;
   return album==null?color.resolve(null,null,null,0,song,DiscSettings.VINYL_COLOR_SALT)
       :color.resolve(album.album(),album.artist(),album.artist(),album.year(),album.path(),DiscSettings.VINYL_COLOR_SALT);
  }
- private String currentSong(){var item=WorkshopApi.playback().getCurrentMediaItem();return item==null?null:item.getPath();}
+ private CurrentPlayback.Sample currentPlaybackSample(){
+  var playback=currentPlayback;
+  return playback==null?CurrentPlayback.Sample.INITIAL:playback.latest();
+ }
+ private String currentSong(){var item=currentPlaybackSample().item();return item==null?null:item.getPath();}
+ private MediaItem discPlayback(){
+  return cueMedia.visible(currentPlaybackSample().item(),System.nanoTime());
+ }
+ private String currentDiscSong(){var item=discPlayback();return item==null?null:item.getPath();}
  private static long size(LayoutCoordinates c)throws Exception{return (Long)PainterDrawBinding.LAYOUT_SIZE.invoke(c);}
  @SuppressWarnings("unchecked") private void drawOriginal(List<Object> a,Modifier modifier,Composer c,Function0<Unit> toggle,boolean lyrics){
   host.drawOriginal(toggle,lyrics,(Boolean)a.get(2),(Boolean)a.get(3),modifier,c);
@@ -1443,10 +2169,11 @@ public final class CdPageProbePlugin extends SpwPlugin {
  @Override public synchronized void stop(){
   stopDisplay();
   closeResource("settings",discSettings);discSettings=null;
+  closeResource("current-playback",currentPlayback);currentPlayback=null;
   closeResource("playing-preview",playingPreview);playingPreview=null;
  }
  private void stopDisplay(){
-  enabled.setValue(false);running=false;coverAvailability.reset();coverStatus=null;
+  enabled.setValue(false);running=false;coverAvailability.reset();coverStatus=null;coverStatusAttempted=false;cueMedia.reset();
   warmupViewport=null;preparedAppearance=null;
   if(animationClock!=null){animationClock.stop();animationClock=null;}
   if(sourceObserver!=null){sourceObserver.stop();sourceObserver=null;}
@@ -1455,6 +2182,8 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(frame!=null)try{frame.restoreNative();}
    catch(RuntimeException|LinkageError error){report("STOP_WARNING stage=restore-cover cause="+error.getClass().getSimpleName());}
   }}
+  discardPreparedCase();
+  closeResource("case-material",jewelCaseMaterial);jewelCaseMaterial=null;
   closeResource("cover-cd-raster",generatedCdRaster);generatedCdRaster=null;
   closeResource("reel-raster",reelRasters);reelRasters=null;
   closeResource("tape-raster",reelTapeRaster);reelTapeRaster=null;

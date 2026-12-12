@@ -48,6 +48,9 @@ public class OpenRotationTest {
   ((MutableState<DiscSettings.Values>)field(pluginType,"displaySettings").get(plugin)).setValue(settings);
   ((MutableState<Boolean>)field(pluginType,"enabled").get(plugin)).setValue(true);
   field(pluginType,"running").setBoolean(plugin,true);
+  var current=new CurrentPlayback(()->WorkshopApi.playback().getCurrentMediaItem());
+  current.sample();
+  field(pluginType,"currentPlayback").set(plugin,current);
   var binding=field(pluginType,"playbackState").get(plugin);
   field(binding.getClass(),"service").set(binding,OpenRotationTest.class.getField("SERVICE"));
   field(binding.getClass(),"player").set(binding,OpenRotationTest.class.getMethod("getPlayer"));

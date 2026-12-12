@@ -11,11 +11,13 @@
           "summary": "选择二级展示页的出碟与收回效果。返回后重新打开二级展示页生效。",
           "entries": [
             "经典平移",
-            "滚动出碟"
+            "滚动出碟",
+            "唱片盒"
           ],
           "entry_values": [
             "CLASSIC",
-            "ROLLING"
+            "ROLLING",
+            "JEWEL_CASE"
           ],
           "default_value": "CLASSIC"
         },

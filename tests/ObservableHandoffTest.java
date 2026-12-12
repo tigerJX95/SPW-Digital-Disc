@@ -33,8 +33,64 @@ public class ObservableHandoffTest {
    recordDraws.run();source.setValue(new Object());Snapshot.Companion.sendApplyNotifications();
    check(nativeRefresh.get()==n+1&&canvasRefresh.get()==c+1,"empty draw stays subscribed on track "+i);
   }
+  verifyCaseRotation(observer,type,frame);
   observer.stop();observer.clear();
   System.out.println("PASS actual host SnapshotStateObserver reproduces old plain-field missed invalidation, then production Frame.passPainter wakes native and Canvas scopes after initial empty draw and 100 pending-to-ready track transitions");
   System.out.println("Framework invalidation regression; not a Windows SPW playback test.");
+ }
+
+ @SuppressWarnings("unchecked")
+ private static void verifyCaseRotation(SnapshotStateObserver observer,Class<?> type,Object frame)throws Exception{
+  var angleField=type.getDeclaredField("rotationAngle");angleField.setAccessible(true);
+  var travelField=type.getDeclaredField("orbitTravel");travelField.setAccessible(true);
+  var motionField=type.getDeclaredField("motion");motionField.setAccessible(true);
+  var orbitField=type.getDeclaredField("orbitPose");orbitField.setAccessible(true);
+  var angle=(MutableState<Float>)angleField.get(frame);
+  var travel=(MutableState<Float>)travelField.get(frame);
+  var orbit=(MutableState<JewelCaseOrbit.Pose>)orbitField.get(frame);
+  var motion=(DiscTransition)motionField.get(frame);
+  motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+  var read=type.getDeclaredMethod("discAngleForDraw",float.class);read.setAccessible(true);
+  var publish=type.getDeclaredMethod("publishRotation",float.class,long.class,boolean.class);publish.setAccessible(true);
+  var redraws=new AtomicInteger();
+  var draw=new Object();
+  Function1<Object,Unit> changed=ignored->{redraws.incrementAndGet();return Unit.INSTANCE;};
+  Runnable drawCase=()->observer.observeReads(draw,changed,()->{
+   try{read.invoke(frame,travel.getValue());}
+   catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+   orbit.getValue();
+   return Unit.INSTANCE;
+  });
+
+  long start=1_000_000_000L, step=16_000_000L;
+  travel.setValue(JewelCaseOrbit.LATCH_POINT);Snapshot.Companion.sendApplyNotifications();
+  drawCase.run();
+  for(int tick=1;tick<=62;tick++)publish.invoke(frame,(float)tick,start+tick*step,true);
+  Snapshot.Companion.sendApplyNotifications();
+  check(angle.getValue()==0f&&redraws.get()==0,"hidden disc does not publish its angle");
+  angle.setValue(10f);Snapshot.Companion.sendApplyNotifications();
+  check(redraws.get()==0,"closed 360 drawing does not subscribe to disc rotation, including during reorientation");
+  orbit.setValue(orbit.getValue().drag(10,5,500));Snapshot.Companion.sendApplyNotifications();
+  check(redraws.get()==1,"rotating the actual box still redraws");
+  travel.setValue(.5f);publish.invoke(frame,65f,start+65*step,true);
+  Snapshot.Companion.sendApplyNotifications();drawCase.run();
+  check(angle.getValue()==65f,"reopening resumes the current angle immediately");
+  publish.invoke(frame,66f,start+66*step,true);
+  check(angle.getValue()==66f,"transition updates stay unpaced");
+
+  travel.setValue(0f);Snapshot.Companion.sendApplyNotifications();redraws.set(0);
+  for(int tick=1;tick<=62;tick++){
+   drawCase.run();
+   publish.invoke(frame,(float)tick,start+(70L+tick)*step,true);
+   Snapshot.Companion.sendApplyNotifications();
+  }
+  check(redraws.get()==31&&angle.getValue()==61f,"open case publishes roughly 30 visual angle updates per second");
+  publish.invoke(frame,62f,start+133*step,false);
+  check(angle.getValue()==62f,"pause sets the final angle immediately");
+  motion.setStyle(DiscMotionStyle.ROLLING);
+  publish.invoke(frame,70f,start+134*step,true);
+  publish.invoke(frame,72f,start+135*step,true);
+  check(angle.getValue()==72f,"rolling keeps its existing refresh rate");
+  System.out.println("PASS production rotation publication: idle 360, live drag, unpaced transition, 31 open-case redraws and immediate pause");
  }
 }

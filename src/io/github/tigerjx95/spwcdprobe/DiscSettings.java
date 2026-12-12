@@ -203,10 +203,11 @@ final class DiscSettings implements AutoCloseable {
  }
  DiscSettings(ConfigManager manager,Consumer<Values> update,Supplier<ArtworkSource> artworkSource,Supplier<AlbumKey> playingAlbum,
      Consumer<Appearance> prepareDefault){
-  this(manager,update,artworkSource,()->new DiscAppearanceDialog.PlayingArtwork(playingAlbum.get(),artworkSource.get()),prepareDefault,(album,color)->null,new PlayingCoverPreview(entry->FramingAlbumLibrary.cover(entry,480)));
+  this(manager,update,artworkSource,()->new DiscAppearanceDialog.PlayingArtwork(playingAlbum.get(),artworkSource.get()),prepareDefault,(album,color)->null,new PlayingCoverPreview(entry->FramingAlbumLibrary.cover(entry,480)),()->null);
  }
  DiscSettings(ConfigManager manager,Consumer<Values> update,Supplier<ArtworkSource> artworkSource,Supplier<DiscAppearanceDialog.PlayingArtwork> playingArtwork,
-     Consumer<Appearance> prepareDefault,BiFunction<AlbumKey,VinylColor,VinylLabelEditor.Sample> labelSample,PlayingCoverPreview previews){
+     Consumer<Appearance> prepareDefault,BiFunction<AlbumKey,VinylColor,VinylLabelEditor.Sample> labelSample,PlayingCoverPreview previews,
+     Supplier<FramingAlbumLibrary.Entry> playingEntry){
   this.manager=manager;this.update=update;
   try{
    appearanceConfig=manager.getConfig(APPEARANCE_CONFIG);
@@ -220,7 +221,7 @@ final class DiscSettings implements AutoCloseable {
    publish(read(runtimeConfig));
    orderDialog=new DiscOrderDialog(this,artworkSource);
    appearanceDialog=new DiscAppearanceDialog(this,playingArtwork,prepareDefault);
-   framingDialog=new CoverFramingDialog(this,FramingAlbumLibrary::playingEntry,labelSample,previews);
+   framingDialog=new CoverFramingDialog(this,playingEntry,labelSample,previews);
   }catch(RuntimeException|LinkageError error){
    try{close();}catch(RuntimeException|LinkageError cleanup){if(cleanup!=error)error.addSuppressed(cleanup);}
    throw error;

@@ -13,7 +13,15 @@ final class HostClassDiscovery {
     private static final List<String> MARKERS = List.of(
             "FullScreenCover", "FloatPlaybackCover", "LocalPlayerSheetState");
 
-    record Targets(String owner, String caller, String local, String painter) {}
+    record Targets(String owner, String caller, String local, String painter, String songs) {
+        Targets(String owner,String caller,String local,String painter){this(owner,caller,local,painter,null);}
+    }
+    private static final byte[] SONG_SORT = "track_screen_sort_descending".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static boolean songsModel(byte[] bytes) {
+        for(int i=0;i<=bytes.length-SONG_SORT.length;i++)
+            if(bytes[i]==SONG_SORT[0] && Arrays.equals(bytes,i,i+SONG_SORT.length,SONG_SORT,0,SONG_SORT.length)) return true;
+        return false;
+    }
 
     private static final ClassValue<Targets> TARGETS = new ClassValue<>() {
         @Override protected Targets computeValue(Class<?> anchor) {
@@ -48,6 +56,7 @@ final class HostClassDiscovery {
     static Targets discover(Path archive) throws IOException {
         var candidates = new HashMap<String, String>();
         ClassReader painter = null;
+        String songs = null;
         long scannedBytes = 0;
         try (var zip = new ZipFile(archive.toFile())) {
             var entries = zip.entries();
@@ -65,6 +74,7 @@ final class HostClassDiscovery {
                 scannedBytes += bytes.length;
                 if (scannedBytes > 128L * 1024 * 1024) throw new IOException("Host discovery scan limit exceeded");
                 var reader = new ClassReader(bytes);
+                if(songsModel(bytes)) songs=reader.getClassName().replace('/', '.');
                 if (CoverPainterIdentity.candidate(reader)) {
                     if (!path.equals(reader.getClassName() + ".class")) {
                         throw new IOException("Painter name differs from archive entry: " + path);
@@ -87,7 +97,7 @@ final class HostClassDiscovery {
         if (painter == null) throw new IOException("Missing cover painter structure");
         CoverPainterIdentity.verify(painter);
         return new Targets(candidates.get(MARKERS.get(0)), candidates.get(MARKERS.get(1)),
-                candidates.get(MARKERS.get(2)), painter.getClassName().replace('/', '.'));
+                candidates.get(MARKERS.get(2)), painter.getClassName().replace('/', '.'),songs);
     }
 
     private static Set<String> metadataMarkers(ClassReader reader) {
