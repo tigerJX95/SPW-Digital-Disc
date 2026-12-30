@@ -15,12 +15,14 @@ public class DynamicHostBindingsTest {
     public static void main(String[] args) throws Exception {
         var parent = DynamicHostBindingsTest.class.getClassLoader();
         var original = HostCompatibility.current();
-        var names = List.of(original.owner(), original.caller(), original.local(), original.painter());
+        var names = new ArrayList<>(List.of(original.owner(), original.caller(), original.local(), original.painter()));
+        for (var entry:original.critical()) if (entry.name().startsWith("androidx.compose.ui.")
+                && !names.contains(entry.name())) names.add(entry.name());
         var mapping = new HashMap<String, String>();
         for (int i = 0; i < names.size(); i++) {
             mapping.put(names.get(i).replace('.', '/'), "androidx/compose/ui/DynamicTest" + i);
         }
-        for (String scenario : List.of("renamed", "missing", "duplicate", "wrong-call", "missing-painter", "duplicate-painter", "changed-painter", "wrong-painter-path", "wrong-painter-field")) {
+        for (String scenario : List.of("renamed", "missing", "duplicate", "wrong-call", "wrong-mask", "missing-painter", "duplicate-painter", "changed-painter", "wrong-painter-path", "wrong-painter-field")) {
             Path archive = Files.createTempFile("spw-dynamic-host-", ".jar");
             try {
                 try (var out = new ZipOutputStream(Files.newOutputStream(archive))) {
@@ -71,15 +73,20 @@ public class DynamicHostBindingsTest {
                                 }
                             };
                         }
-                        if (scenario.equals("wrong-call") && name.equals(original.caller())) {
+                        if ((scenario.equals("wrong-call") || scenario.equals("wrong-mask")) && name.equals(original.caller())) {
                             remapper = new ClassVisitor(Opcodes.ASM9, remapper) {
                                 @Override public MethodVisitor visitMethod(int flags, String method, String desc,
                                         String signature, String[] exceptions) {
                                     return new MethodVisitor(Opcodes.ASM9, super.visitMethod(flags, method, desc, signature, exceptions)) {
                                         @Override public void visitMethodInsn(int opcode, String owner, String target,
                                                 String descriptor, boolean itf) {
+                                            boolean cover = owner.equals(original.owner().replace('.', '/'));
+                                            if (cover && scenario.equals("wrong-mask")) {
+                                                super.visitInsn(Opcodes.POP);
+                                                super.visitInsn(Opcodes.ICONST_1);
+                                            }
                                             super.visitMethodInsn(opcode, owner,
-                                                    owner.equals(original.owner().replace('.', '/')) ? "missingTarget" : target,
+                                                    cover && scenario.equals("wrong-call") ? "missingTarget" : target,
                                                     descriptor, itf);
                                         }
                                     };
@@ -121,6 +128,10 @@ public class DynamicHostBindingsTest {
                                 ".", "future-build", Channel.MS), loader);
                         var binding = new HostBindings(profile, loader);
                         if (!scenario.equals("renamed")) throw new AssertionError("Accepted " + scenario);
+                        if (!profile.structural() || (profile.layer()==null)!=(original.layer()==null)
+                                || profile.layer()!=null && !profile.layerPainter().startsWith("androidx.compose.ui.DynamicTest")) {
+                            throw new AssertionError("Expected the remapped playback chain");
+                        }
                         if (HostClassDiscovery.current(loader) != HostClassDiscovery.current(loader)) {
                             throw new AssertionError("Discovery result was not cached");
                         }
@@ -135,7 +146,7 @@ public class DynamicHostBindingsTest {
                         String expected = switch (scenario) {
                             case "missing" -> "Missing Kotlin Metadata marker";
                             case "duplicate" -> "Ambiguous Kotlin Metadata marker";
-                            case "wrong-call" -> "Expected one static cover call";
+                            case "wrong-call", "wrong-mask" -> "Expected one static cover call";
                             case "missing-painter" -> "Missing cover painter structure";
                             case "duplicate-painter" -> "Ambiguous cover painter structure";
                             case "changed-painter" -> "Cover painter implementation fingerprint differs";

@@ -35,14 +35,23 @@ final class RootRenderer {
  enum LocalFace { CUSTOM, GENERATED, PENDING }
  interface Disc {
   boolean draw(DrawScope scope,float cx,float cy,float diameter)throws Exception;
+  // Keep album/stamp selection current without recording a hidden disc.
+  default void coveredMount(){}
   default LocalFace localFace(DrawScope scope,float cx,float cy,float diameter)throws Exception{
    return draw(scope,cx,cy,diameter)?LocalFace.CUSTOM:LocalFace.GENERATED;
   }
   default boolean drawCoverCd(DrawScope scope,float cx,float cy,float diameter){return false;}
+  default boolean roundedCd(){return false;}
   default boolean drawReelFace(DrawScope scope,float cx,float cy,float diameter){return false;}
   default ImageBitmap coverCdHub(){return CoverCdHub.MATERIAL;}
   default boolean drawReelTape(DrawScope scope,float radius){return false;}
   default boolean drawVinylSurface(DrawScope scope,float radius){return false;}
+  default VinylPattern.Key drawVinylPattern(DrawScope scope,float radius,float angle){return null;}
+  // Called only inside the saved rectangular clip below. A caller that
+  // cannot prove the mounted case is eligible keeps the full-disc path.
+  default VinylPattern.Key drawVinylStrip(DrawScope scope,float radius,float angle){
+   return drawVinylPattern(scope,radius,angle);
+  }
  }
  static final class CoverLayer {
   private Path path;
@@ -89,18 +98,20 @@ final class RootRenderer {
  }
  static final float CD_HOLE_RATIO=.125f;
  static final float VINYL_HOLE_RATIO=.029f;
+ private static final float VINYL_RING=.042f, VINYL_LABEL_EDGE=.386f;
  static final int CD_FACE_COLOR=0xffdce0e3, REEL_FIT_COLOR=0xff30383e, BLACK_LABEL_COLOR=0xff252525;
  private static final Method CONCAT,CLIP,CLIP_RECT,CIRCLE,BRUSH_CIRCLE,RADIAL,LINEAR,BOX_COLOR,SIZE,INTRINSIC,DRAW;
  private static final Constructor<Stroke> STROKE;
  private record Finish(float radius,Stroke line,Stroke blankEdge,Stroke coverEdge,Brush coverGlass,Brush glassLip,Brush silver,Brush rim,
      Brush hub,Brush metal,Brush innerLip,Stroke bevel,Stroke lip){}
- private record VinylFinish(float radius,DiscSettings.VinylColor color,Path grooves,Path grooveWalls,Path label,Path hole,
-     Path spindleInset,Stroke grooveStroke,Stroke grooveWallStroke,Stroke rim,int rimColor,Brush surface,
+ private record VinylFinish(float radius,DiscSettings.VinylDye color,Path grooves,Path grooveWalls,
+     Stroke grooveStroke,Stroke grooveWallStroke,Brush surface,
      Brush groovesLight,Brush grooveShade,Brush falloff){}
  // Offscreen preparation owns a separate cache until it hands its brushes to the UI thread.
  static final class Finishes {
   private volatile Finish cd;
   private volatile VinylFinish vinyl;
+  private volatile VinylTrim trim;
   private volatile ReelFinish reel;
   private org.jetbrains.skia.Paint cdRimPaint;
   private Paint vinylGroovePaint;
@@ -127,6 +138,7 @@ final class RootRenderer {
  static void adoptPrepared(Finishes prepared){
   if(prepared.cd!=null)liveFinishes.cd=prepared.cd;
   if(liveFinishes.cdRimPaint==null)liveFinishes.cdRimPaint=prepared.cdRimPaint;
+  if(prepared.trim!=null)liveFinishes.trim=prepared.trim;
   if(prepared.vinyl!=null)liveFinishes.vinyl=prepared.vinyl;
   if(liveFinishes.vinylGroovePaint==null)liveFinishes.vinylGroovePaint=prepared.vinylGroovePaint;
   if(prepared.reel!=null)liveFinishes.reel=prepared.reel;
@@ -138,17 +150,14 @@ final class RootRenderer {
    APPLY_BRUSH=Brush.class.getMethod("applyTo-Pq9zytI",long.class,Paint.class,float.class);
    SWEEP=Brush.Companion.getClass().getMethod("sweepGradient-Uv8p0NA",kotlin.Pair[].class,long.class);
    BRUSH_PATH=DrawScope.class.getMethod("drawPath-GBMwjPU",Path.class,Brush.class,float.class,DrawStyle.class,ColorFilter.class,int.class);
-   Method concat;
-   try{concat=Canvas.class.getMethod("concat-58bKbWc",float[].class);}
-   catch(NoSuchMethodException unavailable){concat=null;}
-   CONCAT=concat;
-   CLIP_RECT=Canvas.class.getMethod("clipRect-N_I0leg",float.class,float.class,float.class,float.class,int.class);
+   CONCAT=ComposeHostBindings.Projection.CONCAT;
+   CLIP_RECT=ComposeHostBindings.Drawing.CLIP_RECT;
    CLIP=Canvas.class.getMethod("clipPath-mtrdD-E",Path.class,int.class);
    CIRCLE=DrawScope.class.getMethod("drawCircle-VaOC9Bg",long.class,float.class,long.class,float.class,DrawStyle.class,ColorFilter.class,int.class);
    BRUSH_CIRCLE=DrawScope.class.getMethod("drawCircle-V9BoPsw",Brush.class,float.class,long.class,float.class,DrawStyle.class,ColorFilter.class,int.class);
    RADIAL=Brush.Companion.getClass().getMethod("radialGradient-P_Vx-Ks",kotlin.Pair[].class,long.class,float.class,int.class);
    LINEAR=Brush.Companion.getClass().getMethod("linearGradient-mHitzGk",kotlin.Pair[].class,long.class,long.class,int.class);
-   BOX_COLOR=androidx.compose.ui.graphics.Color.class.getMethod("box-impl",long.class);
+   BOX_COLOR=ComposeHostBindings.Drawing.BOX_COLOR;
    SIZE=DrawScope.class.getMethod("getSize-NH-jbRc");
    INTRINSIC=PainterDrawBinding.INTRINSIC_SIZE;
    DRAW=PainterDrawBinding.METHOD;
@@ -179,17 +188,17 @@ final class RootRenderer {
  static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,boolean vinyl)throws Exception{
   draw(scope,painter,enter,leave,disc,exposure,amount,front,layer,angle,blank,vinyl,DiscSettings.VinylColor.BLACK);
  }
- static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,boolean vinyl,DiscSettings.VinylColor color)throws Exception{
+ static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,boolean vinyl,DiscSettings.VinylDye color)throws Exception{
   draw(scope,painter,enter,leave,disc,exposure,amount,front,layer,angle,blank,
       vinyl?DiscSettings.Style.BLACK_VINYL:DiscSettings.Style.CD,color);
  }
- static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylColor color)throws Exception{
+ static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylDye color)throws Exception{
   draw(scope,painter,enter,leave,disc,exposure,amount,front,layer,angle,blank,style,color,DiscSettings.ReelColor.DEFAULT);
  }
- static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylColor color,DiscSettings.ReelColor reelColor)throws Exception{
+ static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylDye color,DiscSettings.ReelColor reelColor)throws Exception{
   draw(scope,painter,enter,leave,disc,exposure,amount,front,layer,angle,blank,style,color,reelColor,null,0);
  }
- static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylColor color,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius)throws Exception{
+ static void draw(DrawScope scope,Object painter,Runnable enter,Runnable leave,Disc disc,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean blank,DiscSettings.Style style,DiscSettings.VinylDye color,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius)throws Exception{
   paint(scope,painterAspect(painter),painterSource(painter,enter,leave,blank),disc,ComposeHostBindings::path,
       exposure,amount,front,layer,angle,style,color,false,reelColor,coverLayer,coverRadius);
  }
@@ -228,25 +237,26 @@ final class RootRenderer {
  static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean vinyl)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,vinyl,DiscSettings.VinylColor.BLACK);
  }
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean vinyl,DiscSettings.VinylColor color)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean vinyl,DiscSettings.VinylDye color)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,vinyl,color,false);
  }
  // Populate the same caches used by the reveal, using the measured size.
  static void prepareDefaultDisc(DrawScope scope,int amount,float aspect,boolean trimmed,
-      DiscSettings.Style style,DiscSettings.VinylColor vinylColor,DiscSettings.ReelColor reelColor,
-      Supplier<Path> paths)throws Exception{
+      DiscSettings.Style style,DiscSettings.VinylDye vinylColor,DiscSettings.ReelColor reelColor,
+      Supplier<Path> paths,boolean pressed)throws Exception{
   long size=(Long)SIZE.invoke(scope);
   float side=Math.min(y(size),x(size)/DiscExposure.widthFactor(amount));
   if(side<=0||!Float.isFinite(side))return;
-  prepareDiscFace(discRadius(side,aspect,trimmed),style,vinylColor,reelColor,paths,liveFinishes);
+  prepareDiscFace(discRadius(side,aspect,trimmed),style,vinylColor,reelColor,paths,liveFinishes,pressed);
  }
- static void prepareDiscFace(float radius,DiscSettings.Style style,DiscSettings.VinylColor vinylColor,
-      DiscSettings.ReelColor reelColor,Supplier<Path> paths,Finishes finishes)throws Exception{
+ static void prepareDiscFace(float radius,DiscSettings.Style style,DiscSettings.VinylDye vinylColor,
+      DiscSettings.ReelColor reelColor,Supplier<Path> paths,Finishes finishes,boolean pressed)throws Exception{
   if(style.reel()){
    reelFinish(radius,paths,reelColor,finishes);
    ReelWordmark.prepare(style==DiscSettings.Style.REEL);
   }else if(style!=DiscSettings.Style.CD){
-   vinylFinish(radius,paths,vinylColor,finishes);
+   vinylTrim(radius,paths,vinylColor,finishes);
+   if(!pressed)vinylFinish(radius,paths,vinylColor,finishes);
   }else discFinish(radius,finishes);
  }
  // For a generated disc behind the sleeve, the reflection only samples a
@@ -257,6 +267,8 @@ final class RootRenderer {
   long size=(Long)SIZE.invoke(scope);
   float side=Math.min(y(size),x(size)/DiscExposure.widthFactor(amount));
   if(side<=0||!Float.isFinite(side))return exposure;
+  // Untrimmed portrait sleeves shift both the reveal edge and the rear
+  // disc by the same inset, so their separation is independent of aspect.
   float dx=Math.max(0,side-DiscExposure.center(side,exposure,amount));
   float dy=Math.max(0,stripTop-side*.5f);
   float paddedRadius=side*.49f+2f;
@@ -267,20 +279,20 @@ final class RootRenderer {
  }
  static float fittedWidth(float side,float aspect){return side*Math.min(1f,aspect);}
  static float fittedHeight(float side,float aspect){return side/Math.max(1f,aspect);}
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean vinyl,DiscSettings.VinylColor color,boolean fitTrimmed)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,boolean vinyl,DiscSettings.VinylDye color,boolean fitTrimmed)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,
       vinyl?DiscSettings.Style.BLACK_VINYL:DiscSettings.Style.CD,color,fitTrimmed);
  }
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,boolean fitTrimmed)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,boolean fitTrimmed)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,style,color,fitTrimmed,DiscSettings.ReelColor.DEFAULT);
  }
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,boolean fitTrimmed,DiscSettings.ReelColor reelColor)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,boolean fitTrimmed,DiscSettings.ReelColor reelColor)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,style,color,fitTrimmed,reelColor,null,0);
  }
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,boolean fitTrimmed,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,boolean fitTrimmed,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius)throws Exception{
   paint(scope,aspect,source,disc,paths,exposure,amount,front,layer,angle,style,color,fitTrimmed,reelColor,coverLayer,coverRadius,liveFinishes);
  }
- static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,boolean fitTrimmed,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius,Finishes finishes)throws Exception{
+ static void paint(DrawScope scope,float aspect,Source source,Disc disc,Supplier<Path> paths,float exposure,int amount,boolean front,FrontDiscLayer layer,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,boolean fitTrimmed,DiscSettings.ReelColor reelColor,CoverLayer coverLayer,float coverRadius,Finishes finishes)throws Exception{
   exposure=Math.max(0,Math.min(1,exposure));
   long size=(Long)SIZE.invoke(scope);float w=x(size),h=y(size),side=Math.min(h,w/DiscExposure.widthFactor(amount));
   if(side<=0||!Float.isFinite(side))return;
@@ -291,13 +303,16 @@ final class RootRenderer {
    cover(scope,source,paths,side,coverWidth,coverHeight,coverLayer,coverRadius);
    return;
   }
-  float right=fitTrimmed?(side+coverWidth)*.5f:side;
+  // The centered print can end before the slot edge without any white
+  // border being cropped. Move the disc with the clip, including on return.
+  float right=(side+coverWidth)*.5f;
   float discSide=fitTrimmed?Math.min(side,coverHeight):side;
   float r=discRadius(side,aspect,fitTrimmed),cy=side*.5f;
   float travel=discSide*fraction;
   float cx=DiscExposure.center(side,exposure,amount);
-  if(fitTrimmed){
-   float closed=right-r;
+  if(fitTrimmed||coverWidth<side){
+   // Keep the same rim clearance and travel as an untrimmed square.
+   float closed=right-(fitTrimmed?r:side*.5f);
    if(front&&closed<r){
     // A narrow sleeve cannot hide a full-height front disc. Keep the circle
     // inside the canvas throughout the fade, preserving its open position
@@ -314,7 +329,7 @@ final class RootRenderer {
    // bounds clip them; there is no right-to-left reveal edge over the sleeve.
    CLIP_RECT.invoke(moving,front?0f:right,0f,w,side,1);
    boolean blended=front&&layer.begin(moving,w,side,cx,cy,r,angle,exposure);
-   try{paintDiscFace(scope,source,disc,paths,aspect,cx,cy,r,angle,style,color,reelColor,finishes,coverLayer);}
+   try{paintDiscFace(scope,source,disc,paths,aspect,cx,cy,r,angle,style,color,reelColor,finishes,coverLayer,front?0:Math.max(0,right-3),false);}
    finally{if(blended)moving.restore();}
   }finally{moving.restore();}
   if(!front)cover(scope,source,paths,side,coverWidth,coverHeight,coverLayer,coverRadius);
@@ -325,8 +340,14 @@ final class RootRenderer {
  }
  /** Report the face actually painted, or null while the artwork is pending. */
  static DiscSettings.Style paintDiscFace(DrawScope scope,Source source,Disc disc,Supplier<Path> paths,float aspect,
-     float cx,float cy,float radius,float angle,DiscSettings.Style style,DiscSettings.VinylColor color,
+     float cx,float cy,float radius,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,
      DiscSettings.ReelColor reelColor,Finishes finishes,CoverLayer layer)throws Exception{
+  return paintDiscFace(scope,source,disc,paths,aspect,cx,cy,radius,angle,style,color,reelColor,finishes,layer,0,false);
+ }
+ // Coverage applies to a mounted disc behind an opaque lid.
+ static DiscSettings.Style paintDiscFace(DrawScope scope,Source source,Disc disc,Supplier<Path> paths,float aspect,
+     float cx,float cy,float radius,float angle,DiscSettings.Style style,DiscSettings.VinylDye color,
+     DiscSettings.ReelColor reelColor,Finishes finishes,CoverLayer layer,float covered,boolean fixedLabelClip)throws Exception{
   boolean blank=source.blankDisc();
   style=style.forMissingCover(blank);
   var canvas=scope.getDrawContext().getCanvas();
@@ -345,13 +366,16 @@ final class RootRenderer {
    if(blank){blankCd(scope,cx,cy,radius,paths,finishes,layer);return DiscSettings.Style.CD;}
   }finally{canvas.restore();}
   if(style.vinyl()){
-   vinylFace(scope,source,aspect,cx,cy,radius,paths,angle,color,finishes,disc);
+   vinylFace(scope,source,aspect,cx,cy,radius,paths,angle,color,finishes,disc,covered,fixedLabelClip);
    return style;
   }
   coverCd(scope,source,aspect,cx,cy,radius,angle,disc,paths,finishes,layer);
   return DiscSettings.Style.CD;
  }
  static void bakeCdArtwork(DrawScope scope,Source source,float aspect,float side,Supplier<Path> paths)throws Exception{
+  bakeCdArtwork(scope,source,aspect,side,paths,false);
+ }
+ static void bakeCdArtwork(DrawScope scope,Source source,float aspect,float side,Supplier<Path> paths,boolean round)throws Exception{
   CoverCdHub.prepare();
   var canvas=scope.getDrawContext().getCanvas();
   float radius=side*.5f;
@@ -359,7 +383,53 @@ final class RootRenderer {
   try{
    canvas.translate(radius,radius);
    CLIP_RECT.invoke(canvas,-radius,-radius,radius,radius,1);
-   paintCdArtwork(scope,canvas,source,aspect,radius,paths,discFinish(radius,new Finishes()),null);
+   var finish=discFinish(radius,new Finishes());
+   paintCdArtwork(scope,canvas,source,aspect,radius,paths,finish,null);
+   if(round){
+    // Clear only the outside of the finished print on the worker surface.
+    // Clipping all the ink passes up front also changes AA rounding at
+    // the center hole, which would add an unrelated difference to L.
+    clipCdOutline(canvas,radius,finish,paths,null,0);
+    SkiaBackedCanvas_skikoKt.getNativeCanvas(canvas).clear(0);
+   }
+  }finally{canvas.restore();}
+ }
+ private static void clipCdOutline(Canvas canvas,float radius,Finish style,Supplier<Path> paths,CoverLayer layer,int operation)throws Exception{
+  // Use the same inset under the bevel for the full renderer, K and L.
+  float edge=style.coverEdge().getWidth();
+  float clipRadius=Math.max(0f,radius-edge+Math.min(.65f,edge*.16f));
+  Path outline=layer==null?oval(paths,clipRadius):layer.cdOutline(paths,clipRadius);
+  CLIP.invoke(canvas,outline,operation);
+ }
+ // The case renderer calls this only for nonblank ordinary CDs in J/K/L.
+ // Resolve the local image exactly once, as in paintDiscFace. Never label
+ // a custom disc or a direct redraw as a successful cached sample.
+ static int paintTrialCd(DrawScope scope,Source source,Disc disc,Supplier<Path> paths,float aspect,
+     float cx,float cy,float radius,float angle,Finishes finishes,CoverLayer layer,CaseTrial trial)throws Exception{
+  var canvas=scope.getDrawContext().getCanvas();
+  canvas.save();
+  try{
+   if(angle!=0f){canvas.translate(cx,cy);canvas.rotate(angle);canvas.translate(-cx,-cy);}
+   var local=disc.localFace(scope,cx,cy,2*radius);
+   if(local==LocalFace.PENDING)return FrameTrace.CD_OTHER;
+   if(local==LocalFace.CUSTOM)return FrameTrace.DISC|FrameTrace.CD_OTHER;
+  }finally{canvas.restore();}
+  var style=discFinish(radius,finishes);
+  canvas.save();
+  try{
+   canvas.translate(cx,cy);
+   if(trial==CaseTrial.K)clipCdOutline(canvas,radius,style,paths,layer,1);
+   if(angle!=0f)canvas.rotate(angle);
+   if(disc.roundedCd()==(trial==CaseTrial.L)&&disc.drawCoverCd(scope,0,0,radius*2)){
+    int pass=trial==CaseTrial.J?FrameTrace.CD_SQUARE:trial==CaseTrial.K?FrameTrace.CD_CLIP:FrameTrace.CD_BAKED;
+    return FrameTrace.DISC|pass;
+   }
+   // Cold/missing cache: keep a visible print, never block the host frame.
+   // L must not present square pixels or claim a baked hit in this path.
+   if(trial==CaseTrial.L)clipCdOutline(canvas,radius,style,paths,layer,1);
+   if(trial==CaseTrial.J)CLIP_RECT.invoke(canvas,-radius,-radius,radius,radius,1);
+   paintCdArtwork(scope,canvas,source,aspect,radius,paths,style,layer);
+   return FrameTrace.DISC|FrameTrace.CD_FALLBACK;
   }finally{canvas.restore();}
  }
  private static void coverCd(DrawScope scope,Source source,float aspect,float cx,float cy,float radius,float angle,
@@ -371,12 +441,7 @@ final class RootRenderer {
    canvas.translate(cx,cy);
    canvas.save();
    try{
-    // Tuck the print under the inner antialiased bevel so two partial pixels cannot leave a seam.
-    float edge=style.coverEdge().getWidth();
-    float overlap=Math.min(.65f,edge*.16f);
-    float clipRadius=Math.max(0f,radius-edge+overlap);
-    Path outline=coverLayer==null?oval(paths,clipRadius):coverLayer.cdOutline(paths,clipRadius);
-    CLIP.invoke(canvas,outline,1);
+    clipCdOutline(canvas,radius,style,paths,coverLayer,1);
     if(angle!=0f)canvas.rotate(angle);
     if(!disc.drawCoverCd(scope,0,0,radius*2))paintCdArtwork(scope,canvas,source,aspect,radius,paths,style,coverLayer);
    }finally{canvas.restore();}
@@ -400,7 +465,7 @@ final class RootRenderer {
   try{
    clipCdHole(canvas,paths,radius,coverLayer);
    var artwork=source.discArtwork();
-   // Fit-mode backing extends over the square raster. The round boundary is applied on screen.
+   // The enclosing pass selects a live, baked or square boundary.
    if(artwork!=null&&artwork.framing().fit())circle(scope,CD_FACE_COLOR,radius*1.42f,pack(0,0),Fill.INSTANCE);
    canvas.save();
    try{drawDiscArtwork(scope,source,artwork,aspect,0,0,radius*2);}finally{canvas.restore();}
@@ -442,9 +507,24 @@ final class RootRenderer {
   path.addOval(new Rect(-radius,-radius,radius,radius),Path.Direction.Clockwise);
   return path;
  }
- private static VinylFinish vinylFinish(float radius,Supplier<Path> paths,DiscSettings.VinylColor color,Finishes finishes)throws Exception{
+ // A pressed LP already contains the grooves. Only the spindle, label clip and
+ // edge are needed on a raster hit. Cache the rim color with its stroke.
+ private record VinylTrim(float radius,DiscSettings.VinylDye dye,Path label,Path hole,Path spindleInset,Stroke rim,int rimColor){}
+ private static VinylTrim vinylTrim(float radius,Supplier<Path> paths,DiscSettings.VinylDye color,Finishes finishes)throws Exception{
+  boolean colored=color!=DiscSettings.VinylColor.BLACK;
+  VinylTrim trim=finishes.trim;
+  if(trim!=null&&trim.radius()==radius&&trim.dye().equals(color))return trim;
+  return finishes.trim=new VinylTrim(radius,color,oval(paths,radius*.375f),oval(paths,radius*VINYL_HOLE_RATIO),
+      oval(paths,radius*.038f),stroke(radius*(colored?.013f:.012f)),vinylRimColor(color));
+ }
+ private static int vinylRimColor(DiscSettings.VinylDye color){
+  if(color.rgb()==DiscSettings.VinylColor.AMBER.rgb())return 0xf8ffb82a;
+  return color==DiscSettings.VinylColor.BLACK?0xff272525:
+       ((138+Math.round(vinylPigmentDepth(color)*18f))<<24)|(color.shade(84)&0xffffff);
+ }
+ private static VinylFinish vinylFinish(float radius,Supplier<Path> paths,DiscSettings.VinylDye color,Finishes finishes)throws Exception{
   VinylFinish finish=finishes.vinyl;
-  if(finish!=null&&finish.radius()==radius&&finish.color()==color)return finish;
+  if(finish!=null&&finish.radius()==radius&&finish.color().equals(color))return finish;
   boolean colored=color!=DiscSettings.VinylColor.BLACK;
   Path grooves=paths.get();
   Path grooveWalls=paths.get();
@@ -465,24 +545,22 @@ final class RootRenderer {
   float[] stops=colored?new float[]{0,.375f,.415f,.444f,.475f,.65f,.89f,.95f,.982f,1}
                        :new float[]{0,.38f,.54f,.71f,.87f,.98f,1};
   // Match perceptual lightness and chroma across the six translucent runout tints.
-  int runout=switch(color){
+  int runout=color instanceof DiscSettings.VinylColor swatch?switch(swatch){
    case BLUE, RANDOM -> 0x35bfe5;
    case GREEN -> 0x60c68f;
-   case AMBER -> 0xd7a447;
+   case AMBER -> swatch.rgb();
    case PURPLE -> 0xc398ec;
    case PINK -> 0xea8cb6;
    case RED -> 0xf38c8d;
    case BLACK -> 0;
-  };
+  }:color.rgb();
   int ringStart=0x7c000000|runout;
   int[] colors=colored?new int[]{ringStart,ringStart,0x76000000|runout,
                                  0x36000000|runout,0x06000000|runout,0x06000000,0,0x06000000,0x1b000000,0x23000000}
                       :new int[]{0x00000000,0x00000000,0x00000000,0x12000000,0x27000000,0x45000000,0x45000000};
   Brush falloff=(Brush)RADIAL.invoke(Brush.Companion,gradientStops(stops,colors),pack(0,0),radius,0);
-  int rimColor=colored?((138+Math.round(depth*18f))<<24)|(color.shade(84)&0xffffff):0xff272525;
-  return finishes.vinyl=new VinylFinish(radius,color,grooves,grooveWalls,oval(paths,radius*.375f),oval(paths,radius*VINYL_HOLE_RATIO),
-      oval(paths,radius*.038f),stroke(grooveWidth),stroke(grooveWidth*(colored?1.08f:.82f)),
-      stroke(radius*(colored?.013f:.012f)),rimColor,surface,groovesLight,grooveShade,falloff);
+  return finishes.vinyl=new VinylFinish(radius,color,grooves,grooveWalls,
+      stroke(grooveWidth),stroke(grooveWidth*(colored?1.08f:.82f)),surface,groovesLight,grooveShade,falloff);
  }
  private static void addBlackVinylGrooves(Path grooves,Path shoulders,float radius,float width){
   float band=radius*.58f;
@@ -526,13 +604,21 @@ final class RootRenderer {
    }
   }
  }
- private static float vinylPigmentDepth(DiscSettings.VinylColor color){
+ private static float vinylPigmentDepth(DiscSettings.VinylDye color){
   int rgb=color.shade(85);
   int lightness=(54*(rgb>>16&255)+183*(rgb>>8&255)+19*(rgb&255)+128)>>8;
   // Normalize the existing palette's lightness range. Deeper pigments keep more color over bright artwork.
   return Math.max(0f,Math.min(1f,(192-lightness)/76f));
  }
- private static kotlin.Pair<?,?>[] coloredVinylBody(DiscSettings.VinylColor color,float[] angles,float depth)throws Exception{
+ private static kotlin.Pair<?,?>[] coloredVinylBody(DiscSettings.VinylDye color,float[] angles,float depth)throws Exception{
+  // Gold is a dense translucent pressing. Its old thin wash picked up
+  // most of the background, turning the disc khaki on neutral sleeves.
+  // Both the cached surface and the immediate fallback share this brush.
+  if(color.rgb()==DiscSettings.VinylColor.AMBER.rgb()){
+   return gradientStops(angles,new int[]{0xe8f47d00,0xecff8b00,0xf3ff9f04,0xf9ffad12,
+       0xf2ffa004,0xebff8a00,0xe8f47d00,0xecff8d00,0xf2ffa007,0xf8ffaa12,
+       0xf1ff9c03,0xecff8a00,0xe8f47d00});
+  }
   int baseAlpha=92+Math.round(depth*13f);
   int lift=Math.round(depth*4f);
   int[] levels={69,74,81,85,79,72,68,72,80,85,78,72,69};
@@ -541,22 +627,22 @@ final class RootRenderer {
   for(int i=0;i<levels.length;i++)colors[i]=((baseAlpha+sheen[i])<<24)|(color.shade(Math.min(85,levels[i]+lift))&0xffffff);
   return gradientStops(angles,colors);
  }
- private static kotlin.Pair<?,?>[] coloredVinylGrooveShade(DiscSettings.VinylColor color,float depth)throws Exception{
+ private static kotlin.Pair<?,?>[] coloredVinylGrooveShade(DiscSettings.VinylDye color,float depth)throws Exception{
   float[] angles={0,.06f,.115f,.17f,.23f,.5f,.555f,.615f,.675f,.74f,1};
   int[] levels={17,25,40,26,16,17,26,46,29,16,17};
-  int pigment=color.shade(27)&0xffffff;
+  int pigment=color.rgb()==DiscSettings.VinylColor.AMBER.rgb()?0x993c00:color.shade(27)&0xffffff;
   int[] colors=new int[levels.length];
   for(int i=0;i<levels.length;i++)colors[i]=(Math.round(levels[i]*(1f+depth*.13f))<<24)|pigment;
   return gradientStops(angles,colors);
  }
- private static kotlin.Pair<?,?>[] coloredVinylGlints(DiscSettings.VinylColor color,float depth)throws Exception{
+ private static kotlin.Pair<?,?>[] coloredVinylGlints(DiscSettings.VinylDye color,float depth)throws Exception{
   float[] positions={0,.06f,.095f,.115f,.14f,.18f,.25f,.50f,.55f,.59f,.615f,.64f,.68f,.75f,1};
   int[] strengths={24,33,48,65,52,38,25,24,39,65,90,71,45,26,24};
   int rgb=color.shade(85);
   // Keep the pigment in the groove reflections, with a little more light for deep colors.
   float light=.44f+depth*.13f;
   int red=vinylTint(rgb>>16,light),green=vinylTint(rgb>>8,light),blue=vinylTint(rgb,light);
-  int glint=red<<16|green<<8|blue;
+  int glint=color.rgb()==DiscSettings.VinylColor.AMBER.rgb()?0xffd051:red<<16|green<<8|blue;
   int[] colors=new int[strengths.length];
   for(int i=0;i<strengths.length;i++)colors[i]=(Math.round(strengths[i]*(1f+depth*.22f))<<24)|glint;
   return gradientStops(positions,colors);
@@ -565,7 +651,7 @@ final class RootRenderer {
   int value=channel&255;
   return Math.round(value+(255-value)*light);
  }
- static void bakeVinylSurface(DrawScope scope,float radius,Supplier<Path> paths,DiscSettings.VinylColor color)throws Exception{
+ static void bakeVinylSurface(DrawScope scope,float radius,Supplier<Path> paths,DiscSettings.VinylDye color)throws Exception{
   Canvas canvas=scope.getDrawContext().getCanvas();canvas.save();
   try{
    canvas.translate(radius,radius);
@@ -590,36 +676,63 @@ final class RootRenderer {
   }else BRUSH_PATH.invoke(scope,path,brush,1f,stroke,null,3);
  }
  private static void vinylFace(DrawScope scope,Source source,float aspect,float cx,float cy,float radius,Supplier<Path> paths,
-      float angle,DiscSettings.VinylColor color,Finishes finishes,Disc disc)throws Exception{
-  VinylFinish finish=vinylFinish(radius,paths,color,finishes);
+      float angle,DiscSettings.VinylDye color,Finishes finishes,Disc disc,float covered,boolean fixedLabelClip)throws Exception{
+  // covered is the safe right boundary in tray pixels after perspective
+  // and antialias guards. The outermost black label ring encloses the
+  // rotating print at every angle, including a cropped or fitted label.
+  boolean centerHidden=covered>cx+radius*VINYL_RING;
+  boolean labelHidden=covered>cx+radius*VINYL_LABEL_EDGE;
+  VinylTrim finish=vinylTrim(radius,paths,color,finishes);
   Canvas canvas=scope.getDrawContext().getCanvas();canvas.save();
   try{
    canvas.translate(cx,cy);
+   // Preserve the original hole clip for the surface and its rim.
    CLIP.invoke(canvas,finish.hole(),0);
    long center=pack(0,0);
    // Draw the surface directly in screen orientation, without a rotation to undo.
-   if(!disc.drawVinylSurface(scope,radius))paintVinylSurface(scope,canvas,radius,finish,finishes);
+   boolean surface;
+   VinylPattern.Key pattern;
+   if((fixedLabelClip&&centerHidden)||labelHidden){
+    // The opaque insert hides at least half of the baked face. Limit
+    // only this texture to its exposed strip. Clipping the antialiased
+    // outer rim, the live grooves or custom discs can change visible pixels.
+    canvas.save();
+    try{
+     float edge=radius+4;
+     CLIP_RECT.invoke(canvas,covered-cx,-edge,edge,edge,1);
+     pattern=disc.drawVinylStrip(scope,radius,angle);
+     surface=pattern!=null||disc.drawVinylSurface(scope,radius);
+    }finally{canvas.restore();}
+   }else{
+    pattern=disc.drawVinylPattern(scope,radius,angle);
+    surface=pattern!=null||disc.drawVinylSurface(scope,radius);
+   }
+   if(!surface)paintVinylSurface(scope,canvas,radius,vinylFinish(radius,paths,color,finishes),finishes);
    boolean classic=color==DiscSettings.VinylColor.BLACK;
-   circle(scope,finish.rimColor(),radius-finish.rim().getWidth()*.5f,center,finish.rim());
+   circle(scope,pattern==null?finish.rimColor():pattern.rim(),radius-finish.rim().getWidth()*.5f,center,finish.rim());
+   if(labelHidden)return;
    if(classic){
-    CIRCLE.invoke(scope,ColorKt.Color(0xff101010),radius*.386f,center,1f,Fill.INSTANCE,null,3);
+    CIRCLE.invoke(scope,ColorKt.Color(0xff101010),radius*VINYL_LABEL_EDGE,center,1f,Fill.INSTANCE,null,3);
     CIRCLE.invoke(scope,ColorKt.Color(0xff252525),radius*.375f,center,1f,Fill.INSTANCE,null,3);
    }
    if(!source.blankDisc()){
     canvas.save();
     try{
-     if(angle!=0f)canvas.rotate(angle);
+     // The label and its center cutout are concentric. Keep the circular
+     // masks in tray coordinates as the artwork rotates underneath.
+     if(angle!=0f&&!fixedLabelClip)canvas.rotate(angle);
      CLIP.invoke(canvas,finish.label(),1);
-     CLIP.invoke(canvas,finish.spindleInset(),0);
+     if(fixedLabelClip||!centerHidden)CLIP.invoke(canvas,finish.spindleInset(),0);
+     if(angle!=0f&&fixedLabelClip)canvas.rotate(angle);
      float size=radius*.75f;
      var artwork=source.vinylLabel();
      if(artwork!=null&&artwork.framing().fit())
-      circle(scope,classic?BLACK_LABEL_COLOR:color.shade(65),size*.5f,center,Fill.INSTANCE);
+      circle(scope,classic?BLACK_LABEL_COLOR:pattern==null?color.shade(65):pattern.label(),size*.5f,center,Fill.INSTANCE);
      drawDiscArtwork(scope,source,artwork,aspect,0,0,size);
     }finally{canvas.restore();}
    }
    // Fill the annulus up to the cutout so label colors cannot show between the rim and hole.
-   CIRCLE.invoke(scope,ColorKt.Color(0xffdedede),radius*.042f,center,1f,Fill.INSTANCE,null,3);
+   if(!centerHidden)CIRCLE.invoke(scope,ColorKt.Color(0xffdedede),radius*VINYL_RING,center,1f,Fill.INSTANCE,null,3);
   }finally{canvas.restore();}
  }
  private record ReelTape(Brush body,Path grooves,Path edges,Stroke line,Brush grooveInk,Brush edgeInk,Brush sheen){}

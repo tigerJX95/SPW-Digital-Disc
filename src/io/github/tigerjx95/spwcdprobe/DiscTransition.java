@@ -3,8 +3,12 @@ package io.github.tigerjx95.spwcdprobe;
 /** UI-thread, monotonic-time choreography. No file loading or host calls in draw. */
 final class DiscTransition {
  static final float COVER_START_SCALE=.94f;
+ static final long PRIMARY_COVER_NS=260_000_000L;
+ static final long DISC_TRAVEL_NS=700_000_000L;
  private static final long MAX_DRAW_STEP_NS=25_000_000L;
- private static final long MAX_CASE_DRAW_STEP_NS=34_000_000L;
+ static final long MAX_CASE_DRAW_STEP_NS=34_000_000L;
+ private final FramePacing.Cadence cadence=new FramePacing.Cadence();
+ void displayHz(int hz){cadence.displayHz(hz);}
  private static final long RETURN_DRAW_TIMEOUT_NS=120_000_000L;
  private static final long CASE_RETURN_OVERLAP_NS=160_000_000L;
  static final long PLACEHOLDER_LAYOUT_WAIT_NS=100_000_000L;
@@ -14,7 +18,7 @@ final class DiscTransition {
   return Math.max(0f,Math.min(1f,(1-animatedScale)/(1-COVER_START_SCALE)));
  }
  private Phase phase=Phase.IDLE;
- private long started,lastEntrySample,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
+ private long started,lastEntrySample,lastEntryStamp,duration,brakeDuration,coverDuration,openingDuration,coverReturnDuration,coverOverlap;
  private DiscSpeed speed=DiscSpeed.STANDARD;
  private DiscMotionStyle style=DiscMotionStyle.CLASSIC;
  private boolean fromBar;
@@ -24,7 +28,9 @@ final class DiscTransition {
  private double brakeVelocity;
  private boolean pageEntry;
  private long finishNotBefore;
- private long lastReturnSample,lastReturnPaint;
+ private long lastReturnSample,lastReturnPaint,lastReturnFrame;
+ private long entryStep;
+ long entryStep(){return entryStep;}
  private long placeholderWaitStarted;
  private boolean caseReturnStarted;
  private boolean holdingReturn;
@@ -38,18 +44,31 @@ final class DiscTransition {
  boolean finished(){return phase==Phase.FINISHED;}
  boolean entryAnimating(){return phase==Phase.COVER||phase==Phase.OPENING;}
  boolean pageEntryAnimating(){return pageEntry&&entryAnimating();}
+ long openingBridgeDelay(){return cadence.bridgeDelay();}
+ long returnBridgeDelay(){return lastReturnFrame==0?MAX_CASE_DRAW_STEP_NS:cadence.bridgeDelay();}
  void enter(){reset();phase=Phase.WAITING;fromBar=false;scale=COVER_START_SCALE;centered=1;pageEntry=true;}
  void enterFromPlaybackBar(){enter();fromBar=true;}
- void ready(long now){if(phase==Phase.WAITING)beginEntry(now);}
+ // A confirmed open presentation needs no entry clock. Use precisely the
+ // same endpoint as a finished page entry, including the normal return path.
+ void restoreOpen(){
+  reset();fromBar=true;pageEntry=true;phase=Phase.OPEN;
+  exposure=1;centered=0;scale=1;entryStep=lastEntryStamp=0;cadence.reset();
+ }
+ void ready(long now){ready(now,false);}
+ void ready(long now,boolean patterned){if(phase==Phase.WAITING)beginEntry(now,patterned);}
  void trackChanged(){
   if(closing()||finished()||style==DiscMotionStyle.JEWEL_CASE)return;
   phase=Phase.TRACK_WAIT;exposure=0;scale=1;centered=0;pageEntry=false;completion=null;
  }
- void trackReady(long now){if(phase==Phase.TRACK_WAIT)beginEntry(now);}
- private void beginEntry(long now){
+ void trackReady(long now){if(phase==Phase.TRACK_WAIT)beginEntry(now,false);}
+ private void beginEntry(long now,boolean patterned){
   started=lastEntrySample=now;
-  coverDuration=pageEntry&&style!=DiscMotionStyle.JEWEL_CASE?speed.duration(fromBar?100_000_000L:240_000_000L):0;
-  openingDuration=speed.duration(style==DiscMotionStyle.JEWEL_CASE?820_000_000L:700_000_000L);
+  lastEntryStamp=entryStep=0;cadence.reset();
+  // Classic and Rolling share the lyrics-page sweep across all pressings.
+  // The playback bar already moves the cover as part of the host's expansion.
+  long lead=fromBar?(patterned?64_000_000L:100_000_000L):PRIMARY_COVER_NS;
+  coverDuration=pageEntry&&style!=DiscMotionStyle.JEWEL_CASE?speed.duration(lead):0;
+  openingDuration=speed.duration(style==DiscMotionStyle.JEWEL_CASE?820_000_000L:DISC_TRAVEL_NS);
   phase=coverDuration>0?Phase.COVER:Phase.OPENING;
  }
  void reset(){phase=Phase.IDLE;exposure=0;scale=1;centered=0;completion=null;brakeDuration=0;brakeVelocity=0;coverReturnDuration=0;holdingReturn=false;}
@@ -67,7 +86,7 @@ final class DiscTransition {
   tick(now);
   completion=done;finishNotBefore=now+minimumDuration;holdingReturn=false;
   placeholderWaitStarted=0;caseReturnStarted=false;
-  lastReturnSample=lastReturnPaint=now;
+  lastReturnSample=lastReturnPaint=now;lastReturnFrame=0;cadence.reset();
   if((!visibleDisc&&!returnToOrigin)||phase==Phase.IDLE||phase==Phase.WAITING
       ||(phase==Phase.TRACK_WAIT&&!returnToOrigin)){
    exposure=0;
@@ -113,15 +132,49 @@ final class DiscTransition {
   phase=Phase.CLOSING;
  }
  boolean tickEntryFrame(long now,boolean previousPoseDrawn){
+  return tickEntryFrame(now,previousPoseDrawn,0);
+ }
+ boolean tickEntryFrame(long now,boolean previousPoseDrawn,long frameNanos){
   if(entryAnimating()){
    long elapsed=Math.max(0,now-lastEntrySample);
    long visibleStep=previousPoseDrawn?Math.min(elapsed,MAX_DRAW_STEP_NS):0;
+   // Compose stamps a frame before invoking listeners. Use only consecutive
+   // painted case frames, never a delta spanning a timer step or a missed pose.
+   if(style==DiscMotionStyle.JEWEL_CASE&&pageEntry){
+    if(previousPoseDrawn&&elapsed>0&&elapsed<=MAX_DRAW_STEP_NS&&lastEntryStamp!=0&&frameNanos>lastEntryStamp){
+     long interval=frameNanos-lastEntryStamp;
+     if(interval>0&&interval<=MAX_DRAW_STEP_NS)visibleStep=interval;
+    }
+    long stamp=previousPoseDrawn?frameNanos:0;
+    if(lastEntryStamp!=0&&stamp>lastEntryStamp){
+     long interval=stamp-lastEntryStamp;
+     visibleStep=Math.min(visibleStep,cadence.hostBudget(interval,MAX_DRAW_STEP_NS));
+    }else{
+     // On the first timer step after a missing host callback, publish
+     // at most one reference interval. Never subtract stamps from different clocks.
+     if(previousPoseDrawn&&lastEntryStamp!=0&&frameNanos==0)
+      visibleStep=Math.min(visibleStep,cadence.single(MAX_DRAW_STEP_NS));
+     cadence.reset();
+    }
+    lastEntryStamp=stamp;
+   }
+   entryStep=visibleStep;
    // Do not turn a blocked or coalesced frame into extra distance on screen.
    started+=elapsed-visibleStep;
   }
   return tick(now);
  }
+ // A full-sized lid does not use the destination until the shrink starts.
+ // Interrupted openings may already be using it and must sample immediately.
+ long untilCaseShrink(long now){
+  if(!closing()||style!=DiscMotionStyle.JEWEL_CASE||holdingReturn||caseReturnStarted
+      ||returnScale!=1f||coverReturnDuration==0)return 0;
+  return Math.max(0,started+brakeDuration+duration-coverOverlap-now);
+ }
  boolean tickRollingReturnFrame(long now,boolean canvasVisible,boolean previousPoseDrawn,boolean waitForPlaceholder){
+  return tickRollingReturnFrame(now,canvasVisible,previousPoseDrawn,waitForPlaceholder,0);
+ }
+ boolean tickRollingReturnFrame(long now,boolean canvasVisible,boolean previousPoseDrawn,boolean waitForPlaceholder,long frameNanos){
   if(closing()&&!holdingReturn){
    long elapsed=Math.max(0,now-lastReturnSample);
    if(previousPoseDrawn)lastReturnPaint=now;
@@ -129,10 +182,28 @@ final class DiscTransition {
     // Rotation and translation use the same visible-time sample. Keep a bounded
     // timer fallback if an attached Canvas stops acknowledging its redraws.
     boolean canAdvance=previousPoseDrawn||now-lastReturnPaint>=RETURN_DRAW_TIMEOUT_NS;
-    long maxStep=style==DiscMotionStyle.JEWEL_CASE?MAX_CASE_DRAW_STEP_NS:MAX_DRAW_STEP_NS;
-    long visibleStep=canAdvance?Math.min(elapsed,maxStep):0;
+    boolean jewel=style==DiscMotionStyle.JEWEL_CASE;
+    long maxStep=jewel?MAX_CASE_DRAW_STEP_NS:MAX_DRAW_STEP_NS;
+    long step=elapsed;
+    // Use consecutive frame stamps to ignore listener scheduling jitter.
+    // Timer samples break the pair. Never replay time already bridged.
+    if(jewel&&previousPoseDrawn&&elapsed>0&&elapsed<=maxStep&&lastReturnFrame!=0&&frameNanos>lastReturnFrame){
+     long interval=frameNanos-lastReturnFrame;
+     if(interval>0&&interval<=maxStep)step=interval;
+    }
+    if(jewel){
+     if(previousPoseDrawn&&lastReturnFrame!=0&&frameNanos>lastReturnFrame)
+      maxStep=cadence.hostBudget(frameNanos-lastReturnFrame,maxStep);
+     else{
+      if(previousPoseDrawn&&lastReturnFrame!=0&&frameNanos==0)
+       maxStep=cadence.bridgeBudget(elapsed,maxStep);
+      cadence.reset();
+     }
+    }
+    long visibleStep=canAdvance?Math.min(step,maxStep):0;
     started+=elapsed-visibleStep;
    }
+   lastReturnFrame=canvasVisible?frameNanos:0;
    lastReturnSample=now;
    long foldedAt=started+brakeDuration+duration;
    if(style==DiscMotionStyle.JEWEL_CASE&&coverReturnDuration>0&&!caseReturnStarted&&now>=foldedAt-coverOverlap){

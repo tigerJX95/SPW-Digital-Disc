@@ -102,12 +102,15 @@ final class DiscArtwork {
  static boolean allowedDimensions(int width,int height){
   return width>0&&height>0&&width<=MAX_DIMENSION&&height<=MAX_DIMENSION&&(long)width*height<=MAX_PIXELS;
  }
- static int[] dimensions(byte[] bytes)throws IOException{
+ static void validateSignature(byte[] bytes)throws IOException{
   byte[] signature={(byte)137,80,78,71,13,10,26,10};
   if(bytes.length>MAX_BYTES||bytes.length<24)throw new IOException("image size limit");
   boolean png=true;for(int i=0;i<signature.length;i++)if(bytes[i]!=signature[i])png=false;
   boolean jpeg=(bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255;
   if(!png&&!jpeg)throw new IOException("not PNG or JPEG");
+ }
+ static int[] dimensions(byte[] bytes)throws IOException{
+  validateSignature(bytes);
   try(var stream=new ArtworkInput(bytes)){
    var readers=ImageIO.getImageReaders(stream);if(!readers.hasNext())throw new IOException("unsupported PNG/JPEG");
    var reader=readers.next();
@@ -150,20 +153,23 @@ final class DiscArtwork {
    try{
     reader.setInput(stream,true,true);
     if(reader.getWidth(0)!=width||reader.getHeight(0)!=height)throw new IOException("image dimensions changed");
-    var types=reader.getImageTypes(0);
-    if(!types.hasNext())throw new IOException("no image destination type");
-    var type=types.next();
-    var sample=type.getSampleModel();
-    int bytesPerPixel=sample.getNumDataElements()*DataBuffer.getDataTypeSize(sample.getDataType())/8;
-    long budget=Math.min(64L*1024*1024,Runtime.getRuntime().maxMemory()/4);
-    int step=1;
-    while((long)Math.ceilDiv(width,step)*Math.ceilDiv(height,step)*bytesPerPixel>budget)step++;
-    var params=reader.getDefaultReadParam();
-    params.setDestinationType(type);
-    params.setSourceSubsampling(step,step,0,0);
-    return reader.read(0,params);
+    return readSampled(reader,width,height,1);
    }finally{reader.dispose();}
   }
+ }
+ static BufferedImage readSampled(javax.imageio.ImageReader reader,int width,int height,int minimumStep)throws IOException{
+  var types=reader.getImageTypes(0);
+  if(!types.hasNext())throw new IOException("no image destination type");
+  var type=types.next();
+  var sample=type.getSampleModel();
+  int bytesPerPixel=sample.getNumDataElements()*DataBuffer.getDataTypeSize(sample.getDataType())/8;
+  long budget=Math.min(64L*1024*1024,Runtime.getRuntime().maxMemory()/4);
+  int step=minimumStep;
+  while((long)Math.ceilDiv(width,step)*Math.ceilDiv(height,step)*bytesPerPixel>budget)step++;
+  var params=reader.getDefaultReadParam();
+  params.setDestinationType(type);
+  params.setSourceSubsampling(step,step,0,0);
+  return reader.read(0,params);
  }
  // ImageIO can seek through the bounded byte array without retaining a second encoded copy.
  static final class ArtworkInput extends ImageInputStreamImpl {
@@ -201,10 +207,13 @@ final class DiscArtwork {
   int[] source=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
   if(source.length!=width*height)throw new IllegalArgumentException("Expected packed raster");
   byte[] result=new byte[Math.multiplyExact(source.length,4)];
-  for(int i=0,j=0;i<source.length;i++){
+  copyPixels(source,source.length,result,0);
+  return result;
+ }
+ static void copyPixels(int[] source,int count,byte[] result,int offset){
+  for(int i=0,j=offset;i<count;i++){
    int p=source[i];result[j++]=(byte)p;result[j++]=(byte)(p>>>8);result[j++]=(byte)(p>>>16);result[j++]=(byte)(p>>>24);
   }
-  return result;
  }
  static byte[] encode(BufferedImage image)throws IOException{
   ByteArrayOutputStream out=new ByteArrayOutputStream();

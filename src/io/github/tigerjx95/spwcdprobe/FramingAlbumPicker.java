@@ -8,6 +8,10 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.concurrent.TimeUnit;
+import io.github.tigerjx95.spwcdprobe.FramingAlbumLibrary.PreviewKey;
 import java.util.function.Supplier;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -22,13 +26,14 @@ final class FramingAlbumPicker extends JPanel {
  private final JList<Entry> list=new JList<>(results);
  private final JTextField search=new AlbumSearchField();
  private final JLabel status=label("正在读取曲库…",15,Font.PLAIN,MUTED);
- private final LinkedHashMap<AlbumKey,Icon> thumbnails=new LinkedHashMap<>(16,.75f,true);
- private final Set<AlbumKey> missing=new HashSet<>();
+ private final ThumbnailReads thumbnails=new ThumbnailReads(
+    System::nanoTime,entry->FramingAlbumLibrary.cover(entry,42),()->{list.repaint();loadThumbnail();});
+ private final Set<AlbumKey> multipleEditions=new HashSet<>();
  private final JScrollPane scroll=new JScrollPane(list);
  private List<Entry> catalog=List.of();
  private final CoverFramingDialog.WindowRead read=new CoverFramingDialog.WindowRead();
  private Entry editing;
- private boolean reading,loaded,thumbnailPending,closed;
+ private boolean reading,loaded,closed;
  private final javax.swing.Timer filterDelay=new javax.swing.Timer(120,event->filter());
 
  FramingAlbumPicker(Entry current,Consumer<Entry> edit){
@@ -52,6 +57,10 @@ final class FramingAlbumPicker extends JPanel {
   scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
   add(scroll,BorderLayout.CENTER);
   scroll.getViewport().addChangeListener(event->loadThumbnail());
+  addHierarchyListener(event->{
+   if((event.getChangeFlags()&java.awt.event.HierarchyEvent.SHOWING_CHANGED)!=0&&isShowing())
+    SwingUtilities.invokeLater(this::loadThumbnail);
+  });
   list.addMouseListener(new MouseAdapter(){
    @Override public void mouseClicked(MouseEvent event){
     if(!SwingUtilities.isLeftMouseButton(event)||event.getClickCount()!=1)return;
@@ -78,16 +87,14 @@ final class FramingAlbumPicker extends JPanel {
 
  Entry coverEntry(Entry preferred){
   for(var entry:catalog){
-   if(entry.key().equals(preferred.key()))return preferred.withAlternatives(entry);
+   if(entry.sameSource(preferred))return preferred.withAlternatives(entry);
   }
   return preferred;
  }
 
  void setThumbnail(Entry entry,BufferedImage artwork){
-  var image=FramingAlbumLibrary.scaled(artwork,artwork.getWidth(),artwork.getHeight(),42);
-  missing.remove(entry.key());
-  thumbnails.put(entry.key(),new ImageIcon(image));
-  if(thumbnails.size()>96)thumbnails.pollFirstEntry();
+  if(closed)return;
+  thumbnails.put(entry,artwork);
   list.repaint();
  }
 
@@ -106,6 +113,8 @@ final class FramingAlbumPicker extends JPanel {
     while(index<entries.size()&&!isEditing(entries.get(index)))index++;
     if(index<entries.size())entries.addFirst(entries.remove(index));
     else if(hasEditingAlbum())entries.addFirst(editing);
+    var seen=new HashSet<AlbumKey>();
+    for(var entry:entries)if(!seen.add(entry.key()))multipleEditions.add(entry.key());
     catalog=List.copyOf(entries);
     loaded=true;
     filter();
@@ -130,9 +139,12 @@ final class FramingAlbumPicker extends JPanel {
   loadThumbnail();
  }
 
- private static String artistAndYear(Entry entry){
+ private String artistAndYear(Entry entry){
   String details=entry.artist();
   if(entry.key().year()>0)details+=(details.isEmpty()?"":" · ")+entry.key().year();
+  var root=entry.previewKey().root();
+  if(multipleEditions.contains(entry.key())&&root!=null&&root.getFileName()!=null)
+   details+=(details.isEmpty()?"":" · ")+root.getFileName();
   return details;
  }
 
@@ -141,33 +153,69 @@ final class FramingAlbumPicker extends JPanel {
  }
 
  private boolean isEditing(Entry entry){
-  return editing!=null&&editing.key().equals(entry.key());
+  return entry.sameSource(editing);
  }
 
  private void loadThumbnail(){
-  if(thumbnailPending||closed||!isShowing())return;
-  int first=Math.max(0,list.getFirstVisibleIndex());
-  int last=Math.min(results.size()-1,list.getLastVisibleIndex());
-  for(int i=first;i<=last;i++){
-   Entry entry=results.get(i);
-   if(!entry.hasSources()||thumbnails.containsKey(entry.key())||missing.contains(entry.key()))continue;
-   thumbnailPending=true;
-   try{
-    read.listen(FramingAlbumLibrary.cover(entry,42),(image,error)->{
-     if(closed)return;
-     if(!thumbnails.containsKey(entry.key())){
-      if(image!=null)setThumbnail(entry,image);
-      else missing.add(entry.key());
-     }
-     thumbnailPending=false;
-     loadThumbnail();
-    });
-   }catch(RuntimeException|LinkageError unavailable){
-    missing.add(entry.key());
-    thumbnailPending=false;
-    continue;
+  if(closed||!isShowing())return;
+  thumbnails.visible(results,list.getFirstVisibleIndex(),list.getLastVisibleIndex());
+ }
+
+ // Confined to the EDT. A null result may be a temporarily unavailable
+ // library, not proof that the album will never have artwork.
+ static final class ThumbnailReads implements AutoCloseable {
+  private static final int LIMIT=96;
+  private final LinkedHashMap<PreviewKey,Icon> icons=new LinkedHashMap<>(16,.75f,true);
+  private final LinkedHashMap<PreviewKey,Failure> failures=new LinkedHashMap<>();
+  private final CoverFramingDialog.WindowRead pending=new CoverFramingDialog.WindowRead();
+  private final LongSupplier clock;
+  private final Function<Entry,CompletionStage<BufferedImage>> load;
+  private final Runnable next;
+  private boolean closed;
+  private record Failure(long retryAt,int step){}
+  ThumbnailReads(LongSupplier clock,Function<Entry,CompletionStage<BufferedImage>> load,Runnable next){
+   this.clock=clock;this.load=load;this.next=next;
+  }
+  Icon get(Entry entry){return icons.get(entry.previewKey());}
+  void put(Entry entry,BufferedImage image){
+   if(closed)return;
+   var icon=FramingAlbumLibrary.scaled(image,image.getWidth(),image.getHeight(),42);
+   failures.remove(entry.previewKey());
+   icons.put(entry.previewKey(),new ImageIcon(icon));
+   if(icons.size()>LIMIT)icons.pollFirstEntry();
+  }
+  private void failed(PreviewKey key){
+   var old=failures.remove(key);
+   int step=old==null?0:Math.min(3,old.step()+1);
+   failures.put(key,new Failure(clock.getAsLong()+TimeUnit.SECONDS.toNanos(5L<<step),step));
+   if(failures.size()>LIMIT)failures.pollFirstEntry();
+  }
+  void visible(ListModel<Entry> model,int first,int last){
+   if(closed||pending.pending()||first<0||last<first)return;
+   // A viewport change, filter or reopening provides demand. No repeating retry timer.
+   int end=Math.min(Math.min(last+1,model.getSize()),first+LIMIT);
+   for(int i=first;i<end;i++){
+    var entry=model.getElementAt(i);
+    var key=entry.previewKey();
+    if(!entry.hasSources()||icons.containsKey(key))continue;
+    var failure=failures.get(key);
+    if(failure!=null&&clock.getAsLong()-failure.retryAt()<0)continue;
+    try{
+     // Time out only our view. Do not cancel a shared player request.
+     var result=load.apply(entry).toCompletableFuture().copy().orTimeout(15,TimeUnit.SECONDS);
+     pending.listen(result,(image,error)->{
+      if(closed)return;
+      if(!icons.containsKey(key)){
+       if(error==null&&image!=null)put(entry,image);else failed(key);
+      }
+      next.run();
+     });
+     return;
+    }catch(RuntimeException|LinkageError unavailable){failed(key);}
    }
-   break;
+  }
+  @Override public void close(){
+   closed=true;pending.clear();icons.clear();failures.clear();
   }
  }
 
@@ -182,7 +230,8 @@ final class FramingAlbumPicker extends JPanel {
   closed=true;
   filterDelay.stop();
   read.clear();
-  thumbnails.clear();
+  thumbnails.close();
+  multipleEditions.clear();
  }
 
  private static final class AlbumSearchField extends JTextField {
@@ -245,7 +294,7 @@ final class FramingAlbumPicker extends JPanel {
 
   @Override public Component getListCellRendererComponent(JList<? extends Entry> source,Entry entry,int index,boolean selected,boolean focus){
    setBackground(isEditing(entry)?new Color(0x315363):selected?new Color(0x35434e):new Color(0x1d2831));
-   Icon thumbnail=thumbnails.get(entry.key());
+   Icon thumbnail=thumbnails.get(entry);
    image.setIcon(thumbnail);
    image.setText(thumbnail==null?"♪":"");
    title.setText(entry.key().album());

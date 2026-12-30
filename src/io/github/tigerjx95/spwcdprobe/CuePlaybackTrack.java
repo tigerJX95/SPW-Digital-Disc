@@ -80,6 +80,11 @@ final class CuePlaybackTrack {
  }
 
  void reset(){audio=digest=lastMarker=lastArtists=null;startFrame=null;cachedSegment=null;}
+ // Last logical selection accepted by the playback observer, independent
+ // of the marker that might have just changed between a paint and a hide.
+ long observedFrame(String path){
+  return startFrame!=null&&Objects.equals(audio,path)?startFrame:-1L;
+ }
 
  Segment segment(String path,String marker,String artists){
   select(path);

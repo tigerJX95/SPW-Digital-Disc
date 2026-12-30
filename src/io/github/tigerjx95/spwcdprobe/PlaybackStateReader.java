@@ -5,7 +5,8 @@ import java.util.function.Consumer;
 /** Per-host read-only binding. PlaybackService's base class name is not stable. */
 final class PlaybackStateReader {
  private Field service;
- private Method player,isPlaying,publicIsPlaying;
+ private Method player,isPlaying;
+ private boolean useWorkshop;
  private boolean readFailed,unsupported;
  static Method resolvePlaying(Class<?> playerType)throws NoSuchMethodException{
   Method match=null;
@@ -22,7 +23,7 @@ final class PlaybackStateReader {
  private void verifyHost(){HostCompatibility.current().verifyPlayback(getClass().getClassLoader());}
  boolean prepare(Consumer<String> report){
   if(unsupported)return false;
-  if(service!=null||publicIsPlaying!=null)return true;
+  if(service!=null||useWorkshop)return true;
   try{
    // A structural mismatch is stable for this plugin class loader.
    unsupported=true;
@@ -31,7 +32,7 @@ final class PlaybackStateReader {
     if(method.getReturnType()!=boolean.class||Modifier.isStatic(method.getModifiers())){
      throw new IllegalStateException("Unexpected Workshop playback state signature");
     }
-    publicIsPlaying=method;
+    useWorkshop=true;
     unsupported=false;
     return true;
    }catch(NoSuchMethodException legacy){
@@ -54,8 +55,10 @@ final class PlaybackStateReader {
   if(!prepare(report))return false;
   try{
    boolean playing;
-   if(publicIsPlaying!=null){
-    playing=Boolean.TRUE.equals(publicIsPlaying.invoke(WorkshopApi.playback()));
+   if(useWorkshop){
+    // Since dev24 the public getter is part of the host contract. Do not
+    // cache a player across plugin restarts or invoke Method on each tick.
+    playing=WorkshopApi.playback().isPlaying();
    }else{
     Object host=service.get(null);
     if(host==null)return false;

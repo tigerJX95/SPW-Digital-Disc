@@ -1,27 +1,107 @@
 package io.github.tigerjx95.spwcdprobe;
 import java.nio.file.*;
 import java.util.*;
+import static io.github.tigerjx95.spwcdprobe.DiscSettings.*;
 /** Executes the pinned host's actual native-settings schema parser. */
 public class PreferenceSchemaTest {
  static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
+ // Use the same config helper as the player, with its native slider holding
+ // a stale, independent config.json. Drive actual Swing button events.
+ static int[] pixels(javax.swing.JToggleButton option){
+  check(!option.isEnabled(),"inspect disabled control");
+  option.setSize(282,44);
+  var image=new java.awt.image.BufferedImage(282,44,java.awt.image.BufferedImage.TYPE_INT_RGB);
+  var g=image.createGraphics();
+  try{
+   g.setColor(new java.awt.Color(0x26343e));g.fillRect(0,0,282,44);
+   option.printAll(g);
+  }finally{g.dispose();}
+  int[] ink=image.getRGB(8,4,266,36,null,0,266);
+  int green=Arrays.stream(ink).map(c->c>>8&255).max().orElse(0);
+  check(green>=160&&Math.abs(green-option.getForeground().getGreen())<=3,"dimmed label is unreadable: "+option.getText()+" ("+green+")");
+  return ink;
+ }
+ static void linkedEditor()throws Exception{
+  Path dir=Files.createTempDirectory("spw-case-menu"),file=dir.resolve("config.json");
+  try{
+   var prefs=DiscSettingsTest.helper(file);
+   prefs.set(MOTION_STYLE_KEY,"GATEFOLD_CASE");prefs.set(PACKAGING_KEY,"JEWEL");
+   prefs.set("vinyl_pattern_transparency",100f);prefs.set(DiscExposure.KEY,93f);check(prefs.save(),"legacy");
+   var manager=new DiscSettingsTest.Manager(file,DiscSettingsTest.helper(file));
+   try(var settings=new DiscSettings(manager,v->{})){
+    check(settings.entrySettings().packaging()==Packaging.GATEFOLD,"migrate old case code");
+    var picked=new java.util.concurrent.atomic.AtomicReference<Transition>();
+    var cancelled=new java.util.concurrent.atomic.AtomicBoolean();
+    javax.swing.SwingUtilities.invokeAndWait(()->{
+     var editor=new CaseOptionsDialog.Editor(settings.entrySettings(),()->cancelled.set(true));
+     editor.save=picked::set;
+     check(editor.caseMode.isSelected()&&editor.paper.isSelected()&&editor.clear.isEnabled(),"open on old choice");
+     var size=editor.getPreferredSize();
+     editor.slide.doClick(0);
+     check(!editor.clear.isEnabled()&&!editor.paper.isEnabled()&&editor.clear.isVisible(),"disabled but visible");
+     int[] paperOn=pixels(editor.paper),clearOff=pixels(editor.clear);
+     editor.clear.doClick(0);
+     editor.roll.doClick(0);
+     check(editor.paper.isSelected()&&!editor.clear.isEnabled()&&size.equals(editor.getPreferredSize()),"locked / no shift");
+     editor.caseMode.doClick(0);
+     check(editor.paper.isSelected()&&editor.clear.isEnabled(),"restore selected paper");
+     editor.clear.doClick(0);editor.roll.doClick(0);
+     check(editor.clear.isSelected()&&!editor.paper.isSelected(),"remember transparent case");
+     check(Arrays.equals(paperOn,pixels(editor.paper))&&Arrays.equals(clearOff,pixels(editor.clear)),
+         "disabled text depends on saved selection");
+     editor.caseMode.doClick(0);editor.cancel.doClick(0);
+     check(cancelled.get()&&picked.get()==null,"cancel discards draft");
+     editor.busy(true);
+     check(!editor.roll.isEnabled()&&!editor.clear.isEnabled()&&!editor.cancel.isEnabled(),"prevent double submit");
+     editor.busy(false);editor.confirm.doClick(0);
+    });
+    check(picked.get().equals(new Transition(DiscMotionStyle.JEWEL_CASE,Packaging.JEWEL)),"confirmed pair");
+    check(settings.entrySettings().packaging()==Packaging.GATEFOLD,"dialog edits do not alter playback");
+    check(settings.saveTransition(picked.get()),"apply independent case setting");
+    check(settings.saveTransition(new Transition(DiscMotionStyle.ROLLING,Packaging.GATEFOLD)),"switch to roll");
+    check(settings.entrySettings().packaging()==Packaging.JEWEL,"disabled packaging cannot overwrite last case");
+    prefs.set(DiscExposure.KEY,72f);check(prefs.save(),"native preference after editor");
+    manager.fire(prefs);DiscSettingsTest.flush();
+    check(settings.entrySettings().motionStyle()==DiscMotionStyle.ROLLING&&settings.entrySettings().amount()==72,
+        "native control preserves editor choice");
+   }
+   try(var settings=new DiscSettings(new DiscSettingsTest.Manager(file,DiscSettingsTest.helper(file)),v->{})){
+    check(settings.entrySettings().motionStyle()==DiscMotionStyle.ROLLING&&settings.entrySettings().packaging()==Packaging.JEWEL,
+        "restart after stale native write");
+    check(settings.saveTransition(new Transition(DiscMotionStyle.JEWEL_CASE,Packaging.GATEFOLD)),"select paper");
+    check(settings.entrySettings().packaging()==Packaging.GATEFOLD&&settings.entrySettings().amount()==72,"retain exposure");
+   }
+   try(var settings=new DiscSettings(new DiscSettingsTest.Manager(file,DiscSettingsTest.helper(file)),v->{})){
+    check(settings.entrySettings().motionStyle()==DiscMotionStyle.JEWEL_CASE&&settings.entrySettings().packaging()==Packaging.GATEFOLD,
+        "restart with paper");
+   }
+  }finally{
+   try(var files=Files.walk(dir)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
+  }
+ }
  public static void main(String[] args)throws Exception{
   var parser=Class.forName(TestHost.parser()).getMethod("\u037f",String.class);
-  var groups=(List<?>)parser.invoke(null,Files.readString(Path.of("plugin/preference_config.json")));
+  String publicSchema=Files.readString(Path.of("plugin/preference_config.json"));
+  var clean=(List<?>)parser.invoke(null,publicSchema);
+  check(clean.size()==1&&((List<?>)clean.getFirst().getClass().getMethod("ԩ").invoke(clean.getFirst())).size()==10,"only normal preferences");
+  check(!publicSchema.contains("case_trial_")&&!publicSchema.contains("showCaseTrial")&&!publicSchema.contains("对照测试"),"clean release settings");
+  String schema=Files.readString(Path.of("build/generated/plugin/preference_config.json"));
+  check(schema.equals(publicSchema),"RC and release builds ship only the public settings");
+  var groups=(List<?>)parser.invoke(null,schema);
   check(groups.size()==1,"one native settings group");Object group=groups.get(0);
   var preferences=(List<?>)group.getClass().getMethod("ԩ").invoke(group);
-  check(preferences.size()==10,"transition selector and the existing settings");
-  var motion=preferences.getFirst();
-  var motionType=motion.getClass();
-  check(motionType.getName().equals(TestHost.model()+"$ԩ"),"motion uses the native list model");
-  check(motionType.getMethod("Ϳ").invoke(motion).equals(DiscSettings.MOTION_STYLE_KEY),"motion setting key");
-  check(motionType.getMethod("Ԫ").invoke(motion).equals(List.of("经典平移","滚动出碟","唱片盒")),"available motion styles");
-  check(motionType.getMethod("ԫ").invoke(motion).equals(Arrays.stream(DiscMotionStyle.values()).map(Enum::name).toList()),"motion options match runtime values");
-  check(motionType.getMethod("Ԭ").invoke(motion).equals("CLASSIC"),"classic motion is the default");
+  check(preferences.size()==10,"linked editor, no dye slider");
+  Object linked=preferences.getFirst();
+  check(linked.getClass().getName().equals(TestHost.model()+"$Ϳ"),"linked settings button");
+  check(linked.getClass().getMethod("Ԫ").invoke(linked).equals(CaseOptionsDialog.class.getName()+".open"),"linked callback");
+  CaseOptionsDialog.open();
+  linkedEditor();
   var items=preferences.subList(1,preferences.size());
   Object slider=items.get(0);var type=slider.getClass();check(type.getName().equals(TestHost.model()+"$Ԫ"),"host recognizes actual seekbar model");
   check(type.getMethod("\u037f").invoke(slider).equals(DiscExposure.KEY),"schema and runtime use same key");
   check(type.getMethod("Ԭ").invoke(slider).equals("config.json"),"schema and runtime use same file");
   check((Float)type.getMethod("ԩ").invoke(slider)==0f&&(Float)type.getMethod("Ԫ").invoke(slider)==100f&&(Float)type.getMethod("ԫ").invoke(slider)==50f,"native slider bounds/default");
+  check(items.stream().filter(type::isInstance).count()==1,"exposure is the only slider");
   Object toggle=items.get(1);var toggleType=toggle.getClass();
   check(toggleType.getName().equals(TestHost.model()+"$ԫ"),"native switch model");
   check(toggleType.getMethod("\u037f").invoke(toggle).equals(DiscSettings.FRONT_KEY),"matching front key");
@@ -48,6 +128,7 @@ public class PreferenceSchemaTest {
   }
   Object order=items.get(7);var button=order.getClass();
   check(button.getName().equals(TestHost.model()+"$Ϳ"),"native button model");
+  check(!schema.contains("case_hinge_set")&&!schema.contains("组合预热"),"retired settings must not return");
   String action=(String)button.getMethod("Ԫ").invoke(order);
   check(action.equals(DiscOrderDialog.class.getName()+".open"),"button targets the plugin callback");
   var method=DiscOrderDialog.class.getMethod("open");
@@ -102,6 +183,6 @@ public class PreferenceSchemaTest {
   check(new CoverWhiteBorders.Bounds(0,20,100,60).displayAspect()>1.6f,"thick border preserves landscape");
   check(CoverWhiteBorders.find(100,100,(x,y)->x<19||x>=81?(y==50?0xff444444:0xffeeeeee):0xff224466)
       .equals(new CoverWhiteBorders.Bounds(19,0,62,100)),"near-white edge tolerates isolated noise");
-  System.out.println("PASS actual SPW preference schema: both motion styles, speeds, seekbar, switches and buttons");
+  System.out.println("PASS actual SPW preference schema: motion styles, case packaging, speeds, seekbar, switches and buttons");
  }
 }

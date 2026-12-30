@@ -7,6 +7,39 @@
     "surface_sha256": "0ccee7d7bbe51a205261a3e4c6ed56ac49cf659d75d9632eda0f9c1f265fd8af",
     "screen_sha256": "546c575b5170c8bdf8966b84575107bea19c04587d60c9482eb739c02786935d",
     "caller_descriptor": "(ZZLandroidx/compose/runtime/Composer;II)V",
-    "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V"
+    "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V",
+    "build": "spw120"
+  },
+  {
+    "version": "1.21.0",
+    "host_sha256": "2e8b4f4a462c3443639234332c6dba16f25c61fe136b61ca1eebb061c5348ea3",
+    "surface": "androidx/compose/ui/ο",
+    "screen": "androidx/compose/ui/క",
+    "surface_sha256": "557c07eeab2183d4fa9b348257e8532fdb450013a9b9eab919f63c162ca5bef8",
+    "screen_sha256": "676ac61bb93232eb54b968e5326a447e849809cb92b7b6078347ff2dbb01498c",
+    "caller_descriptor": "(ZZLandroidx/compose/runtime/Composer;II)V",
+    "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V",
+    "build": "alpha-20261226",
+    "cover_layer": {
+      "reader": "androidx/compose/ui/Ў",
+      "recorder": "androidx/compose/ui/ࠋ",
+      "painter": "androidx/compose/ui/དྷ"
+    }
+  },
+  {
+    "version": "1.21.0",
+    "host_sha256": "a091b9f0abcb58b4a12cd4d86c459024c6eb9ad77328989b05163b4063a3e9d3",
+    "surface": "androidx/compose/ui/ĕ",
+    "screen": "androidx/compose/ui/ن",
+    "surface_sha256": "89c55bc37626ecadb532397b6323055579025cfe7ff5d5daa72fef6bf29001b5",
+    "screen_sha256": "677cb81856a5cbca2d6952481dead0d331090e62715a155b1e940b16e68d5f53",
+    "caller_descriptor": "(ZZLandroidx/compose/runtime/Composer;II)V",
+    "callee_descriptor": "(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V",
+    "build": "alpha-20261229",
+    "cover_layer": {
+      "reader": "androidx/compose/ui/ธ",
+      "recorder": "androidx/compose/ui/η",
+      "painter": "androidx/compose/ui/Ż"
+    }
   }
 ]

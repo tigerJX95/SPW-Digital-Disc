@@ -62,11 +62,24 @@ public class FramingAlbumLibraryTest {
    check(imported!=null&&imported.getWidth()==1024&&imported.getHeight()==614
        &&imported.getType()==BufferedImage.TYPE_INT_ARGB_PRE,"album-root back scan wins and preserves its aspect");
    check(FramingAlbumLibrary.rearCover(other)==null,"ordinary folders do not borrow a parent back scan or use cover.png");
+   var loaded=FramingAlbumLibrary.rearCover(disc,null);
+   var hit=FramingAlbumLibrary.rearCover(disc,loaded.stamp());
+   check(hit.stamp().equals(loaded.stamp())&&hit.image()==null,"unchanged scan has no replacement pixels");
+   ImageIO.write(new BufferedImage(120,120,BufferedImage.TYPE_INT_RGB),"png",shared.toFile());
+   var changed=FramingAlbumLibrary.rearCover(disc,hit.stamp());
+   check(!changed.stamp().equals(hit.stamp())&&changed.image().getWidth()==120,"edited scan reloads");
+   Files.delete(shared);
+   var fallback=FramingAlbumLibrary.rearCover(disc,changed.stamp());
+   check(fallback.image().getWidth()==96,"deleted shared scan falls back to disc");
+   ImageIO.write(new BufferedImage(128,128,BufferedImage.TYPE_INT_RGB),"png",shared.toFile());
+   var priority=FramingAlbumLibrary.rearCover(disc,fallback.stamp());
+   check(priority.image().getWidth()==128,"new shared scan supersedes the cached disc scan");
    Files.delete(shared);
    Files.write(unavailable,new byte[]{1,2,3});
    var second=FramingAlbumLibrary.rearCover(disc);
    check(second!=null&&second.getWidth()==96&&second.getHeight()==72,"corrupt shared file falls back to numbered disc artwork");
    Files.delete(local);
+   check(FramingAlbumLibrary.rearCover(disc,fallback.stamp())==null,"do not retain stale deleted artwork");
    check(FramingAlbumLibrary.rearCover(disc)==null,"missing, corrupt and unrelated files fall back to printed metadata");
   }finally{
    try(var tree=Files.walk(root)){
@@ -103,7 +116,11 @@ public class FramingAlbumLibraryTest {
    var fromDirectory=new FramingAlbumLibrary.Entry(album,List.of(),List.of(path));
    var source=new FramingAlbumLibrary.Entry(album,List.of("throws","fails","empty","works"));
    var attempts=new ArrayList<String>();
-   var preferred=FramingAlbumLibrary.cover(source.withAlternatives(fromDirectory),480,id->{
+   var local=FramingAlbumLibrary.cover(source.withAlternatives(fromDirectory),480,id->{
+    throw new AssertionError("valid external cover should short-circuit embedded lookup");
+   }).toCompletableFuture().join();
+   check(local.getWidth()==90,"external cover priority");
+   var preferred=FramingAlbumLibrary.cover(source,480,id->{
     attempts.add(id);
     return switch(id){
      case "throws"->throw new IllegalStateException("invalid track");

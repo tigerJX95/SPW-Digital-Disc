@@ -10,20 +10,54 @@ from pathlib import Path
 from trace import parse
 
 
+def verify_layer(archive, layer):
+    """Confirm the bitmap reader, Compose recorder and wrapped painter form a single chain."""
+    def find(role, descriptor, name=None):
+        owner, methods, _ = parse(archive.read(layer[role] + '.class'))
+        matches = [m for m in methods if m['descriptor'] == descriptor
+                   and (name is None or m['method'] == name)]
+        if owner != layer[role] or len(matches) != 1:
+            raise ValueError(f'Expected a unique {role} method in the Alpha cover chain')
+        return matches[0]
+
+    def edge(source, role, target, opcode):
+        matches = [c for c in source['calls'] if c['owner'] == layer[role]
+                   and c['method'] == target['method'] and c['descriptor'] == target['descriptor']]
+        if len(matches) != 1 or matches[0]['opcode'] != opcode:
+            raise ValueError(f'Unexpected call to Alpha cover {role}')
+        return matches[0]['offset']
+
+    composer = 'Landroidx/compose/runtime/Composer;'
+    painter = 'Landroidx/compose/ui/graphics/painter/Painter;'
+    reader = find('reader', f'({composer}){painter}')
+    recorder = find('recorder', f'(Lorg/jetbrains/skia/Bitmap;{composer}){painter}')
+    wrapper = find('painter', '(Landroidx/compose/ui/graphics/layer/GraphicsLayer;JB)V', '<init>')
+    record_at = edge(reader, 'recorder', recorder, '0xb8')
+    wrap_at = edge(recorder, 'painter', wrapper, '0xb7')
+    refs = [c['method'] for c in reader['calls'] if c['offset'] < record_at
+            and c['method'] in ('rememberImageBitmapReference', 'getBitmap', 'asSkiaBitmap')]
+    if refs != ['rememberImageBitmapReference', 'getBitmap', 'asSkiaBitmap']:
+        raise ValueError('Unexpected source for Alpha playback artwork')
+    return dict(record_at=record_at, wrap_at=wrap_at)
+
+
 def verify(host, profiles):
     digest = hashlib.sha256()
     with host.open('rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
         host_sha = digest.hexdigest()
-        profile = next((item for item in profiles if item['host_sha256'] == host_sha), None)
-        if profile is None:
-            raise ValueError('Unsupported host build; do not bypass verification')
+        matches = [item for item in profiles if item['host_sha256'] == host_sha]
+        if len(matches) != 1:
+            raise ValueError('Unsupported or ambiguous host build; do not bypass verification')
+        profile = matches[0]
 
         stream.seek(0)
         with zipfile.ZipFile(stream) as archive:
             surface = archive.read(profile['surface'] + '.class')
             screen = archive.read(profile['screen'] + '.class')
+            layer = (verify_layer(archive, profile['cover_layer'])
+                     if 'cover_layer' in profile else None)
 
     for key, data in (('surface', surface), ('screen', screen)):
         if hashlib.sha256(data).hexdigest() != profile[key + '_sha256']:
@@ -46,8 +80,12 @@ def verify(host, profiles):
     ]
     if len(sites) != 1 or sites[0]['opcode'] != '0xb8':
         raise ValueError('Expected exactly one INVOKESTATIC cover call in the verified caller')
+    if sites[0]['previous_opcode'] != 0x03:  # ICONST_0
+        raise ValueError('Cover call must supply all arguments without Compose defaults')
     return {
         'PASS': True,
+        'build': profile['build'],
+        'cover_layer': layer,
         'profile': profile['version'],
         'host_sha256': host_sha,
         'invoke': 'INVOKESTATIC',

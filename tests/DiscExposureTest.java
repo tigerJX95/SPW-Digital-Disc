@@ -43,7 +43,7 @@ public class DiscExposureTest {
    Path output=Path.of("build/qa/exposure-"+amount+(local?"-local":"-generated")+".png");Files.createDirectories(output.getParent());ImageIO.write(r.bitmap,"png",output.toFile());
   }
   // Zero still has the existing cover entry, but must return without a fake retract wait.
-  DiscTransition motion=new DiscTransition();long t=1_000_000_000L;motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  DiscTransition motion=new DiscTransition();long t=1_000_000_000L;motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   AtomicInteger returned=new AtomicInteger();motion.close(t+950_000_000L,returned::incrementAndGet,false);
   check(returned.get()==1&&motion.finished()&&motion.pose().exposed()==0,"cover-only return completes immediately once");
   motion.close(t+960_000_000L,returned::incrementAndGet,false);check(returned.get()==1,"no duplicate native return");

@@ -1,4 +1,5 @@
 package io.github.tigerjx95.spwcdprobe;
+import io.github.tigerjx95.spwcdprobe.JewelCaseRenderer.Sheet;
 
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem;
 import java.util.List;
@@ -49,10 +50,16 @@ public class JewelCaseBookletTest {
       &&JewelCaseRenderer.METADATA_BOTTOM<JewelCaseRenderer.ROW_TOP,
       "the toggle has a dedicated title-row target and leaves the album totals visible");
   check(JewelCaseRenderer.TOGGLE_CENTER_Y==JewelCaseRenderer.TOGGLE_TOP+JewelCaseRenderer.TOGGLE_H*.5f
-      &&JewelCaseRenderer.HINT_RIGHT<JewelCaseRenderer.TOGGLE_X+JewelCaseRenderer.TOGGLE_W*.5f-.020f,
-      "both hover labels share the icon centerline and leave room for its strokes");
-  check(!JewelCaseRenderer.toggleLabel(false).equals(JewelCaseRenderer.toggleLabel(true)),
-      "the tooltip describes the available destination");
+      &&JewelCaseRenderer.HINT_CENTER+JewelCaseRenderer.HINT_HEIGHT*.5f<JewelCaseRenderer.TOGGLE_CENTER_Y-.023f
+      &&JewelCaseRenderer.hintCenterX(true)==JewelCaseRenderer.REAR_TOGGLE_X+JewelCaseRenderer.TOGGLE_W*.5f
+      &&JewelCaseRenderer.hintCenterX(false)==JewelCaseRenderer.TOGGLE_X+JewelCaseRenderer.TOGGLE_W*.5f,
+      "each hint is centered above its own icon without taking up the album title");
+  check(Sheet.TRACKS.left().label.equals("显示封底")&&Sheet.TRACKS.right().label.equals("显示封面"),
+      "two direct artwork entrances");
+  check(Sheet.COVER.left()==Sheet.REAR&&Sheet.REAR.left()==Sheet.COVER,"the left slot switches faces");
+  for(var sheet:new Sheet[]{Sheet.COVER,Sheet.REAR})
+   check(sheet.right()==Sheet.TRACKS&&sheet.right().label.equals("返回曲目")&&sheet.left()!=Sheet.TRACKS,
+       "one consistent right-hand return action independent of history");
   check(JewelCaseRenderer.verticalSpineCells("A Cup Of Coffee").isEmpty(),"English keeps the original rotation");
   check(JewelCaseRenderer.verticalSpineCells("仙剑奇侠传四 原声音乐CD").equals(
       List.of("仙","剑","奇","侠","传","四"," ","原","声","音","乐","CD")),"Chinese reads upright with a compact Latin abbreviation");
@@ -119,14 +126,14 @@ public class JewelCaseBookletTest {
   var g=scan.createGraphics();
   try{
    check(JewelCaseRenderer.RearPixels.prepare(null)==null,"missing artwork has no control colors");
-   check(JewelCaseRenderer.SheetControls.sample(scan).hint()==SheetInk.DARK,
+   check(JewelCaseRenderer.SheetControls.sample(scan).coverHint()==SheetInk.DARK,
        "transparent pixels reveal the pale printed insert");
    for(boolean light:new boolean[]{false,true}){
     g.setColor(light?java.awt.Color.WHITE:java.awt.Color.BLACK);
     g.fillRect(0,0,720,360);
     var style=JewelCaseRenderer.RearPixels.prepare(scan).controls();
     var ink=light?SheetInk.DARK:SheetInk.LIGHT;
-    check(style.hint()==ink&&style.longHint()==ink&&style.cover()==ink&&style.back()==ink,
+    check(style.coverHint()==ink&&style.backHint()==ink&&style.cover()==ink&&style.back()==ink,
         "all controls have contrast on flat scans");
    }
    // The actual center line is 7.2% down the scan, after the paper inset.
@@ -136,11 +143,14 @@ public class JewelCaseBookletTest {
    g.fillRect(446,16,36,20);
    var split=JewelCaseRenderer.SheetControls.sample(scan);
    check(split.back()==SheetInk.LIGHT&&split.cover()==SheetInk.DARK,"icons sample independently");
-   check(split.forHint("返回曲目")==SheetInk.DARK&&split.forHint("返回封面")==SheetInk.DARK
-       &&split.forHint("显示曲目列表")==SheetInk.DARK_GUARDED,"hint follows the right-aligned label width");
-   g.fillRect(510,0,12,100);
+   check(split.forHint(true)==SheetInk.DARK_GUARDED&&split.forHint(false)==SheetInk.DARK_GUARDED,
+       "hint ink samples above the two icons");
+   g.fillRect(540,0,80,12);
+   var above=JewelCaseRenderer.SheetControls.sample(scan);
+   check(above.forHint(true)==SheetInk.LIGHT_GUARDED&&above.forHint(false)==SheetInk.DARK_GUARDED,
+       "separate tooltip backgrounds follow the image over each button");
    g.fillRect(646,0,6,100);
-   check(JewelCaseRenderer.SheetControls.sample(scan).hint()==SheetInk.DARK_GUARDED
+   check(JewelCaseRenderer.SheetControls.sample(scan).coverHint()==SheetInk.DARK_GUARDED
        &&JewelCaseRenderer.SheetControls.sample(scan).cover()==SheetInk.DARK_GUARDED,
        "protect dark strokes over busy light print");
    g.setColor(java.awt.Color.WHITE);
@@ -149,13 +159,13 @@ public class JewelCaseBookletTest {
        "protect bright strokes over busy dark print");
    var pixel=new java.awt.image.BufferedImage(1,1,java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
    pixel.setRGB(0,0,0xff777777);
-   check(JewelCaseRenderer.SheetControls.sample(pixel).hint()==SheetInk.DARK,
+   check(JewelCaseRenderer.SheetControls.sample(pixel).coverHint()==SheetInk.DARK,
        "flat middle gray uses higher-contrast black without an outline");
    pixel.setRGB(0,0,0xff757575);
-   check(JewelCaseRenderer.SheetControls.sample(pixel).hint()==SheetInk.LIGHT,
+   check(JewelCaseRenderer.SheetControls.sample(pixel).coverHint()==SheetInk.LIGHT,
        "gray below the contrast crossover uses pure white");
    pixel.setRGB(0,0,0xff767676);
-   check(JewelCaseRenderer.SheetControls.sample(pixel).hint()==SheetInk.DARK,
+   check(JewelCaseRenderer.SheetControls.sample(pixel).coverHint()==SheetInk.DARK,
        "gray above the contrast crossover uses pure black");
    pixel.setRGB(0,0,0xffffef04);
    check(JewelCaseRenderer.SheetControls.sample(pixel).cover()==SheetInk.DARK,"saturated bright scan");
@@ -164,10 +174,11 @@ public class JewelCaseBookletTest {
    CoverWhiteBorders.Pixels splitCover=(x,y)->x<780?0xffffffff:0xff000000;
    var withBack=JewelCaseRenderer.SheetControls.sample(1000,1000,1,true,splitCover);
    var frontOnly=JewelCaseRenderer.SheetControls.sample(1000,1000,1,false,splitCover);
-   check(withBack.hint()==SheetInk.DARK&&withBack.back()==SheetInk.LIGHT
-       &&frontOnly.hint()==SheetInk.LIGHT_GUARDED,"label tracks the icon count");
+   check(withBack.coverHint()==SheetInk.LIGHT&&withBack.back()==SheetInk.LIGHT
+       &&frontOnly.coverHint()==withBack.coverHint()&&frontOnly.backHint()==SheetInk.DEFAULT,
+       "cover hint stays anchored when the back icon disappears");
    var wide=JewelCaseRenderer.SheetControls.sample(1000,500,2,true,splitCover);
-   check(wide.cover()==SheetInk.LIGHT_GUARDED&&wide.hint()==SheetInk.LIGHT_GUARDED,
+   check(wide.cover()==SheetInk.LIGHT_GUARDED&&wide.coverHint()==SheetInk.LIGHT_GUARDED,
        "buttons over glass beyond a wide insert use guarded fallback ink");
   }finally{g.dispose();}
  }
@@ -232,7 +243,18 @@ public class JewelCaseBookletTest {
   var atlas=javax.imageio.ImageIO.read(dir.resolve("case-fittings.png").toFile());
   check(tray.getWidth()==1024&&tray.getHeight()==1024&&(tray.getRGB(0,0)>>>24)==0,
       "the molded tray has a transparent exterior");
+  var board=javax.imageio.ImageIO.read(dir.resolve("paper-tray.png").toFile());
+  check(board.getWidth()==1024&&board.getHeight()==1024&&!board.getColorModel().hasAlpha(),"opaque printed cardboard");
+  int cx=Math.round(JewelCaseDisc.X*board.getWidth());
+  // Follow the actual lip after aligning it with the .033 printed sheet.
+  int lip=Math.round(JewelCaseRenderer.PAPER_INSET*board.getHeight());
+  for(int y:new int[]{lip+10,board.getHeight()-1-lip-10}){
+   int notch=board.getRGB(cx,y),deck=board.getRGB(cx+130,y);
+   check((notch>>16&255)>(deck>>16&255)+80,"finger recess missing");
+  }
+  check((board.getRGB(39,500)>>16&255)>160,"paper binding missing");
   checkSpineChannel(tray,paper);
+  checkRimComposite(tray,paper);
   for(var part:JewelCaseMaterial.Fitting.values()){
    var sprite=atlas.getSubimage(part.x,part.y,part.width,part.height);
    int center=sprite.getRGB(part.width/2,part.height/2)>>>24;
@@ -252,6 +274,70 @@ public class JewelCaseBookletTest {
     check(edges==(part==JewelCaseMaterial.Fitting.VINYL_SPINDLE?8:6),"individual molded fingers are visible");
    }
   }
+ }
+ // CPU reference for a faded tray. Compare only pixels that the opaque
+ // printed cover does not hide, using its inverse transform independently.
+ private static void checkRimComposite(java.awt.image.BufferedImage tray,java.awt.image.BufferedImage paper){
+  int frames=0,visible=0,partials=0;
+  float[] matrix=new float[16];
+  var insert=JewelCaseOrbit.INSERT;
+  for(float density:new float[]{1,1.25f,1.5f,2}){
+   float side=542.784f*density;
+   for(float zoom:new float[]{.5f,1f,1.28f})for(int direction:new int[]{1,-1}){
+    for(int i=0;i<11;i++){
+     float pos=(direction==1?28+i:38-i)/60f;
+     var closing=JewelCaseOrbit.Closing.at(pos,side,side*.76f*zoom,330);
+     float alpha=Math.round(255*(1-closing.shadow()))/255f;
+     if(alpha<=0||alpha>=1)continue;
+     double angle=Math.PI*closing.progress();
+     PlanarPerspective.write(matrix,0,-angle,.1f/side);
+     float split=JewelCaseRenderer.coveredTrayWidth(closing,side,matrix);
+     if(split<=0||split>=side)continue;
+     int w=Math.round(side*closing.scaleX()),h=Math.round(side*closing.scaleY());
+     int edge=Math.round(w*split/side);
+     int type=java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE;
+     var base=new java.awt.image.BufferedImage(w,h,type);
+     var full=new java.awt.image.BufferedImage(w,h,type);
+     var g=base.createGraphics();
+     g.drawImage(tray,0,0,w,h,null);
+     g.dispose();
+     g=full.createGraphics();
+     g.drawImage(base,0,0,null);
+     g.drawImage(paper,Math.round(w*.023f),Math.round(h*.133f),Math.round(w*.031f),Math.round(h*.732f),null);
+     g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+     g.setColor(java.awt.Color.MAGENTA);
+     g.fill(new java.awt.geom.Ellipse2D.Double(w*.099,h*.066,w*.872,h*.872));
+     g.dispose();
+     var reference=new java.awt.image.BufferedImage(w,h,type);
+     var candidate=new java.awt.image.BufferedImage(w,h,type);
+     for(var image:new java.awt.image.BufferedImage[]{reference,candidate}){
+      g=image.createGraphics();
+      g.setColor(java.awt.Color.WHITE);g.fillRect(0,0,w,h);
+      g.setComposite(java.awt.AlphaComposite.SrcOver.derive(alpha));
+      if(image==candidate){
+       g.setClip(0,0,edge,h);g.drawImage(base,0,0,null);
+       g.setClip(edge,0,w-edge,h);
+      }
+      g.drawImage(full,0,0,null);
+      g.dispose();
+     }
+     double cos=Math.cos(angle),sin=Math.sin(angle);
+     for(int x=0;x<w;x++){
+      double a=(x+.5)/w,u=a/(cos+.1*a*sin);
+      for(int y=0;y<h;y++){
+       double v=.5+((y+.5)/h-.5)*(1-.1*u*sin);
+       if(u>insert.left()&&u<insert.right()&&v>insert.top()+.003&&v<insert.bottom()-.003)continue;
+       check(reference.getRGB(x,y)==candidate.getRGB(x,y),"exposed rim, seam and disc must match the complete layer");
+       visible++;
+      }
+     }
+     frames++;
+     if(edge>0&&edge<w)partials++;
+    }
+   }
+  }
+  check(frames>20&&partials==frames&&visible>100000,"partial view coverage at several magnifications");
+  System.out.println("PASS Java2D partial fade: "+frames+" frames, "+visible+" visible pixels, four densities, both directions");
  }
  private static void checkSpineChannel(java.awt.image.BufferedImage tray,java.awt.image.BufferedImage paper){
   int side=tray.getWidth();

@@ -1,7 +1,10 @@
 package io.github.tigerjx95.spwcdprobe;
 import com.xuncorp.spw.workshop.api.config.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
 import javax.swing.SwingUtilities;
@@ -16,31 +19,52 @@ final class DiscSettings implements AutoCloseable {
  static final String VINYL_COLOR_KEY="disc_vinyl_color";
  static final String MOTION_SPEED_KEY="disc_motion_speed";
  static final String MOTION_STYLE_KEY="disc_motion_style";
+ static final int PATTERN_TRANSPARENCY=18;
+ static final String PACKAGING_KEY="case_packaging";
+ enum Packaging { JEWEL, GATEFOLD }
  static final String TRIM_COVER_KEY="cover_white_border_mode";
  static final String COVER_FRAMING_KEY="cover_framing";
  static final String LEGACY_TRIM_COVER_KEY="trim_cover_white_borders";
  static final String ROTATION_SPEED_KEY="disc_rotation_speed";
  static final String LOCAL_NAMES_KEY="disc_local_names";
  static final int VINYL_COLOR_SALT=java.util.concurrent.ThreadLocalRandom.current().nextInt();
- enum VinylColor {
+ enum VinylColor implements VinylDye {
   BLACK("黑色",0x555555), BLUE("海洋蓝",0x25b5d6), GREEN("翡翠绿",0x4ec68b),
-  AMBER("琥珀金",0xf3b950), PURPLE("鸢尾紫",0xb98de1), PINK("樱花粉",0xf4a8cb), RED("玫瑰红",0xd25970), RANDOM("随机色",0x25b5d6);
+  AMBER("琥珀金",0xffaa16), PURPLE("鸢尾紫",0xb98de1), PINK("樱花粉",0xf4a8cb), RED("玫瑰红",0xd25970), RANDOM("随机色",0x25b5d6);
   private static final List<VinylColor> PALETTE=List.of(BLUE,GREEN,AMBER,PURPLE,PINK,RED);
   VinylColor resolve(String album,String albumArtist,String artist,int year,String path,int salt){
    if(this!=RANDOM)return this;
    int key=AlbumKey.of(album,albumArtist,artist,year,path).colorHash();
+   return randomFor(key,salt);
+  }
+  static VinylColor randomFor(int key,int salt){
    int mixed=(key^salt)*0x9e3779b9;
    return PALETTE.get(Math.floorMod(mixed^(mixed>>>16),PALETTE.size()));
   }
   final String label;
   private final int rgb;
   VinylColor(String label,int rgb){this.label=label;this.rgb=rgb;}
-  int shade(int level){
+  public int rgb(){return rgb;}
+ }
+ // Zero is a sampled neutral sleeve. Unavailable pixels must never enter the lottery.
+ sealed interface VinylDye permits VinylColor,CoverDye {
+  VinylDye PENDING=new CoverDye(0x878787);
+  int rgb();
+  static VinylDye fromCover(int tint,int albumHash){
+   if(tint>0)return new CoverDye(tint);
+   return tint==0?VinylColor.randomFor(albumHash,VINYL_COLOR_SALT):PENDING;
+  }
+  default int shade(int level){
+   int rgb=rgb();
    int red=(rgb>>16&255)*level/85;
    int green=(rgb>>8&255)*level/85;
    int blue=(rgb&255)*level/85;
    return 0xff000000|red<<16|green<<8|blue;
   }
+ }
+ record CoverDye(int rgb) implements VinylDye {
+  CoverDye{if((rgb&0xff000000)!=0)throw new IllegalArgumentException("Invalid RGB");}
+  @Override public String toString(){return "RGB";}
  }
  enum ReelColor {
   SILVER("拉丝银",0xa7a8ab,0xb5b7bb,55), GOLD("香槟金",0xc9a879,0xc9aa79,35),
@@ -60,7 +84,10 @@ final class DiscSettings implements AutoCloseable {
    return album==null||album.isBlank()?new AlbumKey(null,null,0,path):
     new AlbumKey(album,albumArtist==null||albumArtist.isBlank()?artist:albumArtist,year,null);
   }
-  int colorHash(){return album==null?Objects.hashCode(path):Objects.hash(album,artist,year);}
+  int colorHash(){
+   // Match Objects.hash(album,artist,year) without the varargs array on rotating frames.
+   return album==null?Objects.hashCode(path):31*(31*(31+album.hashCode())+Objects.hashCode(artist))+year;
+  }
  }
  static final class ReelRandom {
   private AlbumKey album;
@@ -90,17 +117,49 @@ final class DiscSettings implements AutoCloseable {
   ArtworkSource(String description){this(description,ArtworkKind.UNKNOWN);}
   boolean customImage(){return kind==ArtworkKind.CUSTOM;}
  }
- record Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming vinylLabel){
+ record Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming vinylLabel,
+                   boolean patterned,VinylPattern.Shape fixedPattern,boolean followCover,CoverDye picked){
+  Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming label,
+      boolean patterned,VinylPattern.Shape shape,boolean followCover){
+   this(style,color,reelColor,label,patterned,shape,followCover,null);
+  }
+  // Legacy pattern choices have no explicit color source. Start with the stored
+  // vinyl palette. Only an explicit opt-in may override that color.
+  Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming vinylLabel,
+      boolean patterned,VinylPattern.Shape fixedPattern){
+   this(style,color,reelColor,vinylLabel,patterned,fixedPattern,false);
+  }
+  Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming vinylLabel,boolean patterned){
+   this(style,color,reelColor,vinylLabel,patterned,null);
+  }
+  Appearance(Style style,VinylColor color,ReelColor reelColor,VinylLabelFraming vinylLabel){
+   this(style,color,reelColor,vinylLabel,false);
+  }
+  boolean usePattern(){return style==Style.COLORED_VINYL&&patterned;}
   Appearance(Style style,VinylColor color,ReelColor reelColor){this(style,color,reelColor,VinylLabelFraming.DEFAULT);}
   Appearance(Style style,VinylColor color){this(style,color,ReelColor.DEFAULT);}
   Appearance {
+   if(picked!=null&&followCover)throw new IllegalArgumentException("Only one color source");
    if(color==VinylColor.BLACK)color=VinylColor.BLUE;
+   if(!patterned)fixedPattern=null;
    if(style!=Style.COLORED_VINYL)vinylLabel=VinylLabelFraming.DEFAULT;
   }
+  String colorChoice(){return picked!=null?"MANUAL":followCover?"COVER":color.name();}
+  String colorLabel(){return picked!=null?"手动取色":followCover?"随封面配色":color.label;}
+  // The legacy enum slot is retained for round-tripping. It is inactive in both RGB modes.
+  VinylDye renderBase(){
+   if(style!=Style.COLORED_VINYL)return VinylColor.BLACK;
+   return picked!=null?picked:followCover?VinylDye.PENDING:color;
+  }
   String displayName(){
+   if(style==Style.COLORED_VINYL&&(DiscText.traditional(DiscText.locale())||"en".equals(DiscText.locale().getLanguage()))){
+    String part=!patterned?DiscText.text("纯色"):fixedPattern==null?DiscText.text("随机花纹"):fixedPattern.title(DiscText.locale());
+    return DiscText.text(style.label)+" · "+part+" · "+DiscText.text(colorLabel());
+   }
    return switch(style){
     case REEL -> reelColor.label+style.label;
-    case COLORED_VINYL -> color.label+style.label;
+    case COLORED_VINYL -> !patterned?(picked!=null||followCover?"纯色彩胶（"+colorLabel()+"）":color.label+style.label)
+        :(fixedPattern==null?"随机花纹":fixedPattern.title)+"彩胶（"+colorLabel()+"）";
     default -> style.label;
    };
   }
@@ -168,9 +227,9 @@ final class DiscSettings implements AutoCloseable {
  record CoverFraming(CoverWhiteBorders.Mode mode,Map<AlbumKey,AlbumFraming> albums,Map<String,FramingChoice> presets){
   AlbumFraming forAlbum(AlbumKey album){return album==null?AlbumFraming.FOLLOW:albums.getOrDefault(album,AlbumFraming.FOLLOW);}
  }
- record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,List<String> localNames,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings,DiscMotionStyle motionStyle){
+ record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,List<String> localNames,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings,DiscMotionStyle motionStyle,Packaging packaging){
   Values(int amount,boolean front,boolean rotate,boolean vinyl,DiscSpeed motionSpeed,DiscSpeed rotationSpeed){
-   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC);
+   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC,Packaging.JEWEL);
   }
   Values(int amount,boolean front,boolean rotate,boolean vinyl){this(amount,front,rotate,vinyl,DiscSpeed.STANDARD,DiscSpeed.STANDARD);}
   Appearance appearanceFor(AlbumKey album){return album==null?appearance:albumStyles.getOrDefault(album,appearance);}
@@ -184,16 +243,28 @@ final class DiscSettings implements AutoCloseable {
  static final Values DEFAULT=new Values(DiscExposure.DEFAULT,false,false,false);
  private final ConfigManager manager;
  private final ConfigHelper appearanceConfig;
+ private WatchService preferenceWatch;
+ private Thread preferenceThread;
  private volatile Map<AlbumKey,Appearance> albumStyles=Map.of();
  private volatile CoverFraming coverFraming;
  private volatile List<String> localOrder=LocalDiscService.DEFAULT_NAMES;
+ // The host can hand the native list a different helper from getConfig().
+ // Keep the last native snapshot even if its EDT publication is still queued.
+ private final Object snapshotLock=new Object();
+ private volatile Values latest=DEFAULT;
+ private volatile long nativeRevision;
+ Values entrySettings(){return latest;}
  private Values displayed=DEFAULT; // Published together with player settings; dialog reads run on the EDT.
  private final Consumer<Values> update;
  private final AtomicLong revision=new AtomicLong();
  private final Consumer<ConfigHelper> listener=this::changed;
  private volatile boolean active=true;
  private DiscOrderDialog orderDialog;
+ private CaseOptionsDialog caseDialog;
  private DiscAppearanceDialog appearanceDialog;
+ Function<AlbumKey,VinylDye> previewTint=album->null;
+ private final Function<AlbumKey,CompletableFuture<java.awt.image.BufferedImage>> pickerSource;
+ CompletableFuture<java.awt.image.BufferedImage> pickerCover(AlbumKey album){return pickerSource.apply(album);}
  private CoverFramingDialog framingDialog;
  DiscSettings(ConfigManager manager,Consumer<Values> update){
   this(manager,update,()->new ArtworkSource("盘面来源暂不可用"),()->null);
@@ -211,21 +282,43 @@ final class DiscSettings implements AutoCloseable {
   this.manager=manager;this.update=update;
   try{
    appearanceConfig=manager.getConfig(APPEARANCE_CONFIG);
+   // Re-enabling a plugin can hand us the helper that predates the
+   // last dialog save. Refresh before migration or any appearance write.
+   // Never hit the filesystem during a paint or a page transition.
+   refreshAppearanceProfile(appearanceConfig);
    var runtimeConfig=manager.getConfig("config.json");
-   migrateMotionStyle(runtimeConfig);
+   // A native control may save an out-of-date config.json. Once confirmed
+   // in the linked editor both keys belong to the plugin's own profile.
+   savedTransition=new Transition(profileChoice(appearanceConfig,MOTION_STYLE_KEY,DiscMotionStyle.class),
+       profileChoice(appearanceConfig,PACKAGING_KEY,Packaging.class));
+   if(!savedTransition.complete())migrateMotionStyle(runtimeConfig);
    migrateAppearance(runtimeConfig);
    albumStyles=readAlbumStyles();
    coverFraming=readCoverFraming();
    localOrder=readOrder(runtimeConfig);
+   latest=read(runtimeConfig);
    manager.addConfigChangeListener("config.json",listener);
-   publish(read(runtimeConfig));
+   publish(latest);
+   caseDialog=new CaseOptionsDialog(this);
    orderDialog=new DiscOrderDialog(this,artworkSource);
+   pickerSource=album->{
+    var entry=playingEntry.get();
+    if(entry==null||!entry.key().equals(album))return CompletableFuture.completedFuture(null);
+    return previews.forOpening(entry);
+   };
    appearanceDialog=new DiscAppearanceDialog(this,playingArtwork,prepareDefault);
    framingDialog=new CoverFramingDialog(this,playingEntry,labelSample,previews);
   }catch(RuntimeException|LinkageError error){
    try{close();}catch(RuntimeException|LinkageError cleanup){if(cleanup!=error)error.addSuppressed(cleanup);}
    throw error;
   }
+ }
+ private static void refreshAppearanceProfile(ConfigHelper profile){
+  try{
+   Path file=profile.getConfigPath();
+   if(file!=null&&file.getFileName()!=null&&file.getFileName().toString().equals(APPEARANCE_CONFIG)
+       &&Files.isRegularFile(file)&&Files.size(file)>1)profile.reload();
+  }catch(IOException|RuntimeException unavailable){ /* Use the last readable helper. */ }
  }
  private Values read(ConfigHelper config){
   int amount;boolean front;
@@ -238,7 +331,9 @@ final class DiscSettings implements AutoCloseable {
   catch(RuntimeException invalid){rotate=false;}
   var framing=coverFraming;
   var mode=framing.mode()==null?trimCover(config):framing.mode();
-  return new Values(amount,front,rotate,appearance(config),speed(config,MOTION_SPEED_KEY),speed(config,ROTATION_SPEED_KEY),localOrder,mode,albumStyles,framing.albums(),motionStyle(config));
+  var transition=savedTransition;
+  if(!transition.complete())transition=transition.withFallback(transition(config,latest));
+  return new Values(amount,front,rotate,appearance(config),speed(config,MOTION_SPEED_KEY),speed(config,ROTATION_SPEED_KEY),localOrder,mode,albumStyles,framing.albums(),transition.style(),transition.packaging());
  }
  static CoverWhiteBorders.Mode trimCover(ConfigHelper config){
   try{
@@ -260,21 +355,47 @@ final class DiscSettings implements AutoCloseable {
   return previousAppearance(config);
  }
  private static Appearance savedAppearance(ConfigHelper config){
-  try{return decodeAppearance(config.get(STYLE_KEY,""));}
+  try{
+   var global=decodeAppearance(config.get(STYLE_KEY,""));
+   return global!=null&&global.picked()==null?global:null;
+  }
   catch(RuntimeException invalid){return null;}
  }
  private static Appearance decodeAppearance(String value){
   String[] saved=value.split(":",-1);
-  if(saved.length!=2&&saved.length!=3)return null;
-  String[] options=saved.length==3?saved[2].split("~",2):new String[]{ReelColor.DEFAULT.name()};
-  return new Appearance(Style.valueOf(saved[0]),VinylColor.valueOf(saved[1]),parseReelColor(options[0]),
-      options.length==2?VinylLabelFraming.decode(options[1]):VinylLabelFraming.DEFAULT);
+  if(saved.length<2||saved.length>4)return null;
+  boolean solidCover=saved.length==4&&"SOLID+COVER".equals(saved[3]);
+  boolean patterned=saved.length==4&&!solidCover;
+  VinylPattern.Shape shape=null;
+  String[] swatch=saved[1].split("~",-1);
+  if(swatch.length>2||swatch.length==2&&!swatch[1].matches("[0-9A-Fa-f]{6}"))return null;
+  var solid=VinylColor.valueOf(swatch[0]);
+  var picked=swatch.length==2?new CoverDye(Integer.parseInt(swatch[1],16)):null;
+  // RC14/15 used the token COVER_PATTERN even though there was no switch.
+  // Only the explicit suffix opts into sampling, including for older albums.
+  boolean follow=solidCover||patterned&&saved[3].endsWith("+COVER");
+  if(patterned){
+   String code=follow?saved[3].substring(0,saved[3].length()-"+COVER".length()):saved[3];
+   if(!"COVER_PATTERN".equals(code)){
+    String prefix="COVER_PATTERN~";
+    if(!code.startsWith(prefix))return null;
+    shape=VinylPattern.Shape.decode(code.substring(prefix.length()));
+   }
+  }
+  String[] options=saved.length>=3?saved[2].split("~",2):new String[]{ReelColor.DEFAULT.name()};
+  return new Appearance(Style.valueOf(saved[0]),solid,parseReelColor(options[0]),
+      options.length==2?VinylLabelFraming.decode(options[1]):VinylLabelFraming.DEFAULT,patterned,shape,follow,picked);
  }
  private static String encodeAppearance(Appearance appearance){
   String encoded=appearance.style().name()+":"+appearance.color().name();
-  if(!VinylLabelFraming.DEFAULT.equals(appearance.vinylLabel()))
-   return encoded+":"+appearance.reelColor().name()+"~"+appearance.vinylLabel().encode();
-  return appearance.reelColor()==ReelColor.DEFAULT?encoded:encoded+":"+appearance.reelColor().name();
+  if(appearance.picked()!=null)encoded+="~"+Integer.toHexString(0x1000000|appearance.picked().rgb()).substring(1);
+  boolean framed=!VinylLabelFraming.DEFAULT.equals(appearance.vinylLabel());
+  if(appearance.patterned()||appearance.followCover()||framed||appearance.reelColor()!=ReelColor.DEFAULT)
+   encoded+=":"+appearance.reelColor().name();
+  if(framed)encoded+="~"+appearance.vinylLabel().encode();
+  if(!appearance.patterned())return appearance.followCover()?encoded+":SOLID+COVER":encoded;
+  encoded+=":COVER_PATTERN"+(appearance.fixedPattern()==null?"":"~"+appearance.fixedPattern().name());
+  return appearance.followCover()?encoded+"+COVER":encoded;
  }
  Appearance albumAppearance(AlbumKey album){return albumStyles.get(album);}
  synchronized boolean saveAlbumAppearance(AlbumKey album,Appearance appearance){
@@ -288,12 +409,11 @@ final class DiscSettings implements AutoCloseable {
   var records=new StringJoiner("\n");
   next.forEach((key,value)->records.add(packAlbumField(key.album())+" "+packAlbumField(key.artist())+" "
       +key.year()+" "+encodeAppearance(value)));
-  ConfigHelper runtimeConfig;
   Map<AlbumKey,Appearance> snapshot=Map.copyOf(next);
   try{
    // Read runtime settings before committing so an unavailable config
    // cannot make an already persisted album update look like a failed save.
-   runtimeConfig=manager.getConfig("config.json");
+   manager.getConfig("config.json");
    String previous=appearanceConfig.get(ALBUM_STYLES_KEY,"");
    appearanceConfig.set(ALBUM_STYLES_KEY,records.toString());
    boolean saved;
@@ -305,7 +425,7 @@ final class DiscSettings implements AutoCloseable {
    }
   }catch(RuntimeException invalid){return false;}
   albumStyles=snapshot;
-  changed(runtimeConfig);
+  appearanceChanged();
   return true;
  }
  CoverFraming coverFraming(){
@@ -329,10 +449,10 @@ final class DiscSettings implements AutoCloseable {
   next.albums().forEach((key,value)->records.add(packAlbumField(key.album())+" "+packAlbumField(key.artist())+" "
       +key.year()+" "+value.encode()));
   next.presets().forEach((name,preset)->records.add("@preset "+packAlbumField(name)+" "+preset.encode()));
-  var runtimeConfig=manager.getConfig("config.json");
+  manager.getConfig("config.json");
   if(!persistSetting(COVER_FRAMING_KEY,records.toString()))return false;
   coverFraming=next;
-  changed(runtimeConfig);
+  appearanceChanged();
   return true;
  }
  private CoverFraming readCoverFraming(){
@@ -418,12 +538,12 @@ final class DiscSettings implements AutoCloseable {
   }catch(RuntimeException invalid){ /* Use the legacy read path if migration fails. */ }
  }
  synchronized boolean saveAppearance(Appearance appearance){
+  if(appearance.picked()!=null)return false;
   if(!active)return false;
-  ConfigHelper runtimeConfig;
-  try{runtimeConfig=manager.getConfig("config.json");}
+  try{manager.getConfig("config.json");}
   catch(RuntimeException unavailable){return false;}
   if(!persistAppearance(appearance))return false;
-  changed(runtimeConfig);
+  appearanceChanged();
   return true;
  }
  private boolean persistAppearance(Appearance appearance){
@@ -445,10 +565,10 @@ final class DiscSettings implements AutoCloseable {
   if(!active)return false;
   try{
    var next=LocalDiscService.candidateNames(String.join(",",order));
-   var runtimeConfig=manager.getConfig("config.json");
+   manager.getConfig("config.json");
    if(!persistSetting(LOCAL_NAMES_KEY,String.join(",",next)))return false;
    localOrder=next;
-   changed(runtimeConfig);
+   appearanceChanged();
    return true;
   }catch(RuntimeException invalid){return false;}
  }
@@ -472,34 +592,204 @@ final class DiscSettings implements AutoCloseable {
   try{return DiscSpeed.valueOf(config.get(key,DiscSpeed.STANDARD.name()));}
   catch(RuntimeException invalid){return DiscSpeed.STANDARD;}
  }
- private static DiscMotionStyle motionStyle(ConfigHelper config){
-  try{return DiscMotionStyle.valueOf(config.get(MOTION_STYLE_KEY,DiscMotionStyle.CLASSIC.name()));}
-  catch(RuntimeException invalid){return DiscMotionStyle.CLASSIC;}
+ private static Packaging packaging(ConfigHelper config,Packaging fallback){
+  try{
+   Object stored=config.get(PACKAGING_KEY,fallback.name());
+   return switch(String.valueOf(stored).trim().toUpperCase(Locale.ROOT)){
+    case "GATEFOLD","双折纸盒","1","1.0" -> Packaging.GATEFOLD;
+    default -> Packaging.JEWEL;
+   };
+  }
+  catch(RuntimeException invalid){return fallback;}
+ }
+ record Transition(DiscMotionStyle style,Packaging packaging){
+  boolean complete(){return style!=null&&packaging!=null;}
+  Transition withFallback(Transition fallback){
+   if(style==null&&packaging==null)return fallback;
+   return new Transition(style!=null?style:fallback.style(),packaging!=null?packaging:fallback.packaging());
+  }
+ }
+ // Keep only what the profile actually contains. A resolved fallback is not
+ // a saved choice until the user confirms both fields in the editor.
+ private volatile Transition savedTransition;
+ private static <T extends Enum<T>> T profileChoice(ConfigHelper config,String key,Class<T> type){
+  try{return Enum.valueOf(type,motionCode(config.get(key,"")));}
+  catch(RuntimeException absent){return null;}
+ }
+ // One file write, one publication. Keep the two settings independent,
+ // and retain the previous package while the packing row is disabled.
+ synchronized boolean saveTransition(Transition next){
+  if(!active||next==null||!next.complete())return false;
+  if(next.style()!=DiscMotionStyle.JEWEL_CASE)next=new Transition(next.style(),latest.packaging());
+  if(next.equals(savedTransition))return true;
+  var profile=appearanceConfig;
+  try{
+   Object style=profile.get(MOTION_STYLE_KEY,""),pack=profile.get(PACKAGING_KEY,"");
+   boolean saved=false;
+   try{
+    profile.set(MOTION_STYLE_KEY,next.style().name());
+    profile.set(PACKAGING_KEY,next.packaging().name());
+    saved=profile.save();
+   }finally{
+    if(!saved)try{profile.set(MOTION_STYLE_KEY,style);}finally{profile.set(PACKAGING_KEY,pack);}
+   }
+   if(!saved)return false;
+  }catch(RuntimeException failure){return false;}
+  synchronized(snapshotLock){
+   savedTransition=next;
+   var v=latest;
+   queue(new Values(v.amount(),v.front(),v.rotate(),v.appearance(),v.motionSpeed(),v.rotationSpeed(),v.localNames(),
+       v.trimCover(),v.albumStyles(),v.albumFramings(),next.style(),next.packaging()));
+  }
+  return true;
+ }
+ // A legacy combined code is authoritative until migration succeeds.
+ private static String motionCode(Object saved){
+  return String.valueOf(saved).trim().toUpperCase(Locale.ROOT);
+ }
+ private static Transition transition(ConfigHelper config){return transition(config,DEFAULT);}
+ private static Transition transition(ConfigHelper config,Values last){
+  String code;
+  try{code=motionCode(config.get(MOTION_STYLE_KEY,""));}
+  catch(RuntimeException unavailable){code="";}
+  // A callback from the native slider may omit the two legacy keys.
+  // Absence is not an instruction to leave the case. A named motion
+  // (including CLASSIC), a saved editor choice and zero exposure still win.
+  var pack=packaging(config,last.packaging());
+  return switch(code){
+   case "" -> new Transition(last.motionStyle(),pack);
+   case "CLEAR_CASE","唱片盒（透明盒）","透明盒" -> new Transition(DiscMotionStyle.JEWEL_CASE,Packaging.JEWEL);
+   case "GATEFOLD_CASE","唱片盒（双折纸盒）","双折纸盒","3","3.0" -> new Transition(DiscMotionStyle.JEWEL_CASE,Packaging.GATEFOLD);
+   case "JEWEL_CASE","唱片盒","2","2.0" -> new Transition(DiscMotionStyle.JEWEL_CASE,pack);
+   case "ROLLING","滚动出碟","1","1.0" -> new Transition(DiscMotionStyle.ROLLING,pack);
+   default -> new Transition(DiscMotionStyle.CLASSIC,pack);
+  };
  }
  private static void migrateMotionStyle(ConfigHelper config){
   try{
-   if("PERSPECTIVE".equals(config.get(MOTION_STYLE_KEY,""))){
-    config.set(MOTION_STYLE_KEY,DiscMotionStyle.CLASSIC.name());
-    config.save();
+   Object old=config.get(MOTION_STYLE_KEY,"");
+   String code=motionCode(old);
+   // Decode both fields before touching either one. Persist a former
+   // combined choice in one save, retaining other settings as-is.
+   boolean combined=switch(code){
+    case "CLEAR_CASE","唱片盒（透明盒）","透明盒","GATEFOLD_CASE","唱片盒（双折纸盒）","双折纸盒","3","3.0" -> true;
+    default -> false;
+   };
+   var choice=transition(config);
+   String next=choice.style().name();
+   if(!combined&&!code.equals("PERSPECTIVE")&&!code.equals("唱片盒")
+       &&!code.matches("[012](?:[.]0)?")&&!code.equals("经典平移")&&!code.equals("滚动出碟"))return;
+   Object previous=config.get(PACKAGING_KEY,Packaging.JEWEL.name());
+   boolean saved=false;
+   try{
+    if(combined)config.set(PACKAGING_KEY,choice.packaging().name());
+    config.set(MOTION_STYLE_KEY,next);
+    saved=config.save();
+   }finally{
+    if(!saved){
+     try{config.set(MOTION_STYLE_KEY,old);}
+     finally{if(combined)config.set(PACKAGING_KEY,previous);}
+    }
    }
-  }catch(RuntimeException unavailable){ /* The runtime reader still defaults to Classic Slide. */ }
+  }catch(RuntimeException unavailable){ /* Read-only profiles are decoded in transition(). */ }
  }
  private void publish(Values value){
   displayed=value;
   update.accept(value);
  }
+ // Native exposure and any legacy snapshot must survive unrelated dialog saves.
+ // Saving a plugin-owned preference must not read those fields from a stale helper.
+ private void appearanceChanged(){
+  synchronized(snapshotLock){
+   if(!active)return;
+   var old=latest;
+   var framing=coverFraming;
+   var appearance=savedAppearance(appearanceConfig);
+   queue(new Values(old.amount(),old.front(),old.rotate(),appearance==null?old.appearance():appearance,
+       old.motionSpeed(),old.rotationSpeed(),localOrder,framing.mode()==null?old.trimCover():framing.mode(),
+       albumStyles,framing.albums(),old.motionStyle(),old.packaging()));
+  }
+ }
  private void changed(ConfigHelper config){
-  if(!active)return;
+  synchronized(snapshotLock){
+   if(!active||config==null)return;
+   Values value;
+   try{value=read(config);}catch(RuntimeException unavailable){return;}
+   nativeRevision++;
+   if(!value.equals(latest))queue(value);
+  }
+ }
+ private void queue(Values next){
+  latest=next;
   long ticket=revision.incrementAndGet();
-  Values value;
-  try{value=read(config);}catch(RuntimeException invalid){value=DEFAULT;}
-  final Values next=value;
   SwingUtilities.invokeLater(()->{if(active&&ticket==revision.get())publish(next);});
+ }
+ // Some hosts write list changes through a different ConfigManager.
+ // A single blocking file subscription covers missed notifications. No
+ // timer, file access or reload is added to playback/animation callbacks.
+ synchronized boolean watchPreferences(){
+  if(!active)return false;
+  if(preferenceWatch!=null)return true;
+  try{
+   var config=manager.getConfig("config.json");
+   Path path=config.getConfigPath();
+   if(path==null||!path.getFileName().toString().equals("config.json"))return false;
+   Path file=path.toAbsolutePath();
+   preferenceWatch=file.getFileSystem().newWatchService();
+   file.getParent().register(preferenceWatch,StandardWatchEventKinds.ENTRY_CREATE,StandardWatchEventKinds.ENTRY_MODIFY);
+   var watch=preferenceWatch;
+   preferenceThread=new Thread(()->watchNativeChanges(watch,file,config),"SPW Disc preferences");
+   preferenceThread.setDaemon(true);
+   preferenceThread.start();
+   return true;
+  }catch(IOException|RuntimeException|LinkageError unavailable){
+   stopPreferenceWatch();
+   return false; // Normal host notifications remain active.
+  }
+ }
+ private void rereadNative(Path file,ConfigHelper config,long expected){
+  try{
+   if(!active||nativeRevision!=expected||Files.size(file)<2||!config.reload())return;
+   synchronized(snapshotLock){
+    if(!active||nativeRevision!=expected)return;
+    var snapshot=read(config);
+    if(!snapshot.equals(latest))queue(snapshot);
+   }
+  }catch(IOException|RuntimeException temporary){ /* Keep the last working selection. */ }
+ }
+ private void watchNativeChanges(WatchService watch,Path file,ConfigHelper config){
+  try{
+   // Reconcile a manager cached across plugin re-enables before sleeping.
+   rereadNative(file,config,nativeRevision);
+   while(active){
+    var key=watch.take();
+    boolean changed=false;
+    for(var event:key.pollEvents())
+     if(event.kind()==StandardWatchEventKinds.OVERFLOW||file.getFileName().equals(event.context()))changed=true;
+    if(!key.reset())break;
+    if(!changed)continue;
+    // Wait for a truncate/write or atomic replace to finish. A newer
+    // native callback wins. A concurrent disc-only save still merges.
+    long ticket=nativeRevision;
+    Thread.sleep(75);
+    rereadNative(file,config,ticket);
+   }
+  }catch(InterruptedException stopped){Thread.currentThread().interrupt();}
+  catch(ClosedWatchServiceException closed){ /* Plugin shutdown. */ }
+ }
+ private void stopPreferenceWatch(){
+  if(preferenceThread!=null){preferenceThread.interrupt();preferenceThread=null;}
+  if(preferenceWatch!=null){
+   try{preferenceWatch.close();}catch(IOException ignored){}
+   preferenceWatch=null;
+  }
  }
  @Override public synchronized void close(){
   if(!active)return;active=false;revision.incrementAndGet();
+  stopPreferenceWatch();
   if(framingDialog!=null){framingDialog.close();framingDialog=null;}
   if(appearanceDialog!=null){appearanceDialog.close();appearanceDialog=null;}
+  if(caseDialog!=null){caseDialog.close();caseDialog=null;}
   if(orderDialog!=null){orderDialog.close();orderDialog=null;}
   try{manager.removeConfigChangeListener(listener);}
   finally{if(manager instanceof AutoCloseable closeable)try{closeable.close();}catch(Exception ignored){}}

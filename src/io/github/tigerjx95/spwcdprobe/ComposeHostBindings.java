@@ -1,9 +1,16 @@
 package io.github.tigerjx95.spwcdprobe;
 
+import androidx.compose.ui.graphics.Brush;
+import androidx.compose.ui.graphics.Canvas;
+import androidx.compose.ui.graphics.Color;
+import androidx.compose.ui.graphics.ColorFilter;
 import androidx.compose.ui.graphics.Paint;
 import androidx.compose.ui.graphics.Path;
 import androidx.compose.ui.graphics.SkiaBackedPaint_skikoKt;
 import androidx.compose.ui.graphics.SkiaBackedPath_skikoKt;
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope;
+import androidx.compose.ui.graphics.drawscope.DrawScope;
+import androidx.compose.ui.graphics.drawscope.DrawStyle;
 import androidx.compose.ui.node.LayoutNode;
 import androidx.compose.ui.node.NodeCoordinator;
 import java.lang.reflect.InvocationTargetException;
@@ -25,6 +32,76 @@ final class ComposeHostBindings {
 
     // Initialize the bindings before installing any drawing hooks.
     static void verify() {}
+
+    // Keep independent lazy holders. A mask-only binding must not become
+    // a prerequisite of the root painter (or of plugin startup).
+    static final class Drawing {
+        static final Method CLIP_RECT, BOX_COLOR;
+        static {
+            try {
+                CLIP_RECT = Canvas.class.getMethod("clipRect-N_I0leg", float.class, float.class,
+                        float.class, float.class, int.class);
+                BOX_COLOR = Color.class.getMethod("box-impl", long.class);
+            } catch (NoSuchMethodException missing) {
+                throw new ExceptionInInitializerError(missing);
+            }
+        }
+    }
+
+    static final class Mask {
+        static final Method DRAW_RECT;
+        static {
+            try {
+                DRAW_RECT = DrawScope.class.getMethod("drawRect-AsUm42w", Brush.class, long.class,
+                        long.class, float.class, DrawStyle.class, ColorFilter.class, int.class);
+            } catch (NoSuchMethodException missing) {
+                throw new ExceptionInInitializerError(missing);
+            }
+        }
+    }
+
+    static final class Projection {
+        static final Method CONCAT = find();
+        private static Method find() {
+            try {
+                return Canvas.class.getMethod("concat-58bKbWc", float[].class);
+            } catch (NoSuchMethodException optionalForFlatCover) {
+                return null;
+            }
+        }
+
+        static Method requireForCase() {
+            if (CONCAT == null) throw new ExceptionInInitializerError("Missing Compose canvas projection");
+            return CONCAT;
+        }
+    }
+
+    // Optional offscreen work only. Do not make startup or live drawing depend
+    // on the presence of this Kotlin value-class setter.
+    private static final class RasterSize {
+        static final Method SETTER = resolve();
+
+        private static Method resolve() {
+            try {
+                var setter = CanvasDrawScope.DrawParams.class.getMethod("setSize-uvyYCjk", long.class);
+                if (Modifier.isStatic(setter.getModifiers()) || setter.getReturnType() != void.class)
+                    throw new IllegalStateException("Unexpected Compose raster size signature");
+                return setter;
+            } catch (NoSuchMethodException missing) {
+                throw new IllegalStateException("Missing Compose raster size binding", missing);
+            }
+        }
+    }
+
+    // Explicit preflight for release tests. Runtime resolution stays lazy.
+    static void verifyRasterSize() {
+        if (!Modifier.isPublic(RasterSize.SETTER.getDeclaringClass().getModifiers()))
+            throw new IllegalStateException("Compose raster size binding is inaccessible");
+    }
+
+    static void setRasterSize(CanvasDrawScope.DrawParams params, long size) throws ReflectiveOperationException {
+        RasterSize.SETTER.invoke(params, size);
+    }
 
     static Path path() { return (Path) invoke(PATH, null); }
     static Paint paint() { return (Paint) invoke(PAINT, null); }

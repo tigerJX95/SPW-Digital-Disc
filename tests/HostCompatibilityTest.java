@@ -14,14 +14,16 @@ public class HostCompatibilityTest {
   }
  };}
  public static void main(String[] args){
-  String os=System.getProperty("os.name");int accepted=0,rejected=0;
+  String os=System.getProperty("os.name");int accepted=0,rejected=0,artworkRejected=0;
+  var active=HostCompatibility.current();
+  active.verifyArtwork(REAL);
   try{
-   for(String platform:new String[]{"Windows 10","Windows 11"}){
+   for(String platform:new String[]{"Windows 10","Windows 11","Linux"}){
     System.setProperty("os.name",platform);
-    for(Channel channel:Channel.values())for(String version:new String[]{"1.19.0","1.19.0.0","1.19.0 (Steam)"}){
+    for(Channel channel:Channel.values())for(String version:new String[]{"1.19.0","1.19.0.0","1.19.0 (Steam)","1.20.0","1.21.0","Alpha version","99.0.0-future"}){
      // These are metadata variants over the SAME known host classes, not a
      // claim of real-machine validation against another channel/build.
-     HostCompatibility.verify(context(version,channel),REAL);accepted++;
+     check(HostCompatibility.verify(context(version,channel),REAL).equals(active),"label cannot select a different host binding");accepted++;
     }
    }
   }finally{if(os==null)System.clearProperty("os.name");else System.setProperty("os.name",os);}
@@ -29,6 +31,13 @@ public class HostCompatibilityTest {
    try{HostCompatibility.verify(context(HostCompatibility.current().version()+"-reported-build",Channel.Steam),changed(path,missing));throw new AssertionError("unrecognized class must be rejected");}
    catch(IllegalStateException expected){String message=expected.getMessage();check(message.contains("reported-build")&&message.contains("Steam")&&message.contains(path.replace('/','.').replace(".class","")),"diagnostic identifies actual build/channel/class");check(message.contains("HOST_REJECTED")&&message.contains("HOST_DETECTED"),"diagnostic explains required adaptation input");rejected++;}
   }
-  System.out.println("PASS host preflight: "+accepted+" OS/channel/version metadata combinations over known real class bytes; "+rejected+" changed/missing critical classes rejected with actionable diagnostics. Each JVM run uses its actual supplied host archive.");
+  for(var entry:active.artwork().entries())for(boolean missing:new boolean[]{false,true}){
+   var loader=changed(entry.name().replace('.','/')+".class",missing);
+   var selected=HostCompatibility.verify(context("1.21.0",Channel.Steam),loader);
+   check(active.equals(selected),"optional observer failure must not disable the main renderer");
+   try{selected.verifyArtwork(loader);throw new AssertionError("unverified artwork binding");}
+   catch(IllegalStateException expected){check(expected.getMessage().contains(entry.name()),"wrong artwork rejection");artworkRejected++;}
+  }
+  System.out.println("PASS host preflight: "+accepted+" OS/channel/version metadata combinations over known real class bytes; "+rejected+" shadowed/missing critical resources and "+artworkRejected+" changed/missing artwork classes rejected. Each JVM run uses its actual supplied host archive.");
  }
 }

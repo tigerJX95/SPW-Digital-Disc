@@ -23,9 +23,10 @@ final class CoverAvailability {
  synchronized boolean available(String current){return resolved&&!missing&&Objects.equals(song,current);}
  synchronized long availableRevision(String current){return available(current)?request:0;}
  synchronized boolean missing(String current){return resolved&&missing&&Objects.equals(song,current);}
- synchronized boolean refreshNeeded(String current,long now){
+ boolean refreshNeeded(String current,long now){return refreshNeeded(current,now,false);}
+ synchronized boolean refreshNeeded(String current,long now,boolean patternTrack){
   observe(current,now);
-  if(song==null||song.isBlank()||resolved||request!=0||refreshRequested||now-since<1_000_000_000L)return false;
+  if(song==null||song.isBlank()||resolved||request!=0||refreshRequested||now-since<(patternTrack?240_000_000L:1_000_000_000L))return false;
   refreshRequested=true;return true;
  }
  synchronized void reset(){song=null;generation++;request=0;resolved=missing=refreshRequested=false;}

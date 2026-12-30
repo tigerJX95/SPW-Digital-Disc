@@ -59,13 +59,14 @@ public class HostLifecycleTest {
   String log=Files.readString(dir.resolve("cd-sample.log"));
   check(log.contains("STOP_WARNING stage=reel-raster cause=UnsatisfiedLinkError"),"stage and cause recorded");
  }
- private static void restart(Path dir)throws Exception{
+ private static void restart(Path dir,Channel channel,int cycles)throws Exception{
   var events=new ArrayList<String>();
   var registrar=new HookRegistrar(){
    boolean rejectPainter=true, rejectArtwork;
    HookHandle install(String name){events.add("+"+name);return ()->events.add("-"+name);}
    public HookHandle hookMethod(String owner,String name,List<String> args,MethodHook hook){
     if(name.equals("invokeSuspend")){
+     check(owner.equals(HostCompatibility.current().artwork().task().name()),"installed artwork observer must use the verified task");
      if(rejectArtwork){events.add("!artwork");throw new UnsupportedOperationException("suspend hooks unavailable");}
      return install("artwork");
     }
@@ -93,7 +94,7 @@ public class HostLifecycleTest {
    throw new AssertionError(m);
   });
   var previous=WorkshopApi.Companion.instance;
-  var plugin=new CdPageProbePlugin(new PluginContext("test","test",dir.toString(),HostCompatibility.current().version(),Channel.MS));
+  var plugin=new CdPageProbePlugin(new PluginContext("test","test",dir.toString(),"unlisted-host",channel));
   try{
    WorkshopApi.Companion.setInstance((WorkshopApi)Proxy.newProxyInstance(loader,new Class[]{WorkshopApi.class},(p,m,a)->switch(m.getName()){
     case "getManager" -> manager;case "getHookRegistrar" -> registrar;case "getPlayback" -> playback;case "getUi" -> ui;default -> throw new AssertionError(m);
@@ -125,7 +126,7 @@ public class HostLifecycleTest {
     try{plugin.start();plugin.start();installArtwork.run();}finally{plugin.stop();plugin.stop();}
     var lifecycle=List.of("+cover","+painter","+artwork","-artwork","-painter","-cover");
     check(events.equals(lifecycle),"one registration per hook on retry");
-    for(int i=0;i<50;i++){
+    for(int i=0;i<cycles;i++){
      events.clear();
      plugin.start();installArtwork.run();
      try{
@@ -140,11 +141,21 @@ public class HostLifecycleTest {
      check(events.equals(lifecycle),"balanced hook handles on every cycle");
     }
    });
-   check(managers.size()==53&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"all settings lifetimes released");
+   check(managers.size()==cycles+3&&managers.stream().allMatch(m->m.listeners.isEmpty()&&m.closes==1),"all settings lifetimes released");
   }finally{
    WorkshopApi.Companion.instance=previous;
    ((ExecutorService)field(plugin,"logWriter").get(plugin)).submit(()->{}).get(5,TimeUnit.SECONDS);
   }
+  var log=Files.readAllLines(dir.resolve("cd-sample.log"));
+  String mode=HostCompatibility.current().structural()?"STRUCTURAL":"KNOWN";
+  check(log.stream().anyMatch(s->s.contains(" HOST_PROFILE ")&&s.contains(" mode="+mode)),
+        "profile diagnostic "+mode);
+  check(log.stream().anyMatch(s->s.contains("version=unlisted-host channel="+channel)), "channel diagnostic "+channel);
+  check(log.stream().anyMatch(line->line.contains(" HOST_DETECTED ")&&line.contains(" defaults=CLASSIC/JEWEL")),
+      "startup should identify the built-in defaults independently of the user's settings");
+  check(log.stream()
+      .anyMatch(line->line.contains(" START ")&&line.contains("entryTrace=on")),
+      "successful startup must advertise default case logging");
  }
  public static void main(String[] args)throws Exception{
   Path dir=Files.createTempDirectory("disc-lifecycle");
@@ -153,10 +164,11 @@ public class HostLifecycleTest {
    try{settings(dir);}catch(AssertionError failure){failures.add(failure.toString());}
    try{stop(dir);}catch(AssertionError|LinkageError failure){failures.add(failure.toString());}
    check(failures.isEmpty(),failures.toString());
-   restart(dir);
+   restart(dir,Channel.MS,50);
+   restart(dir,Channel.Steam,1);
   }finally{
    try(var paths=Files.walk(dir)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
   }
-  System.out.println("PASS partial listener registration rollback, cleanup error preservation, isolated optional suspend-hook rejection, normal re-registration, isolated native disposal and 50 enable/disable cycles");
+  System.out.println("PASS partial listener registration rollback, cleanup error preservation, isolated optional suspend-hook rejection, normal re-registration, isolated native disposal and repeated MS/Steam enable/disable cycles");
  }
 }

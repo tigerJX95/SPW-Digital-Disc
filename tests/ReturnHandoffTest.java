@@ -7,7 +7,7 @@ import androidx.compose.runtime.MutableState;
 public class ReturnHandoffTest {
  static final long T=1_000_000_000L;
  static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
- static DiscTransition opened(){var m=new DiscTransition();m.enter();m.ready(T);m.tick(T+940_000_000L);return m;}
+ static DiscTransition opened(){var m=new DiscTransition();m.enter();m.ready(T);m.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);return m;}
  static Field field(Class<?> c,String name)throws Exception{var f=c.getDeclaredField(name);f.setAccessible(true);return f;}
  public static void main(String[] args)throws Exception{
   for(float width:new float[]{180,500,900,1800,4000}){
@@ -41,7 +41,7 @@ public class ReturnHandoffTest {
   var type=Class.forName(CdPageProbePlugin.class.getName()+"$Frame");var ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);Object frame=ctor.newInstance(plugin);
   var motion=(DiscTransition)field(type,"motion").get(frame);field(type,"widgetWidth").setFloat(frame,900);
   var advance=type.getDeclaredMethod("advanceMotion",long.class);advance.setAccessible(true);
-  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);n.set(0);motion.close(T+1_000_000_000L,n::incrementAndGet);
+  motion.enter();motion.ready(T);motion.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);n.set(0);motion.close(T+1_000_000_000L,n::incrementAndGet);
   advance.invoke(frame,T+1_600_000_000L);check(n.get()==0,"production clock waits for visible tail");
   advance.invoke(frame,T+1_645_000_000L);check(n.get()==1&&motion.finished(),"production clock performs early pixel-bounded handoff");
   var pose=(MutableState<?>)field(type,"pose").get(frame);check(pose.getValue().equals(motion.pose()),"published pose agrees with completion");
@@ -64,7 +64,7 @@ public class ReturnHandoffTest {
   var painted=field(type,"drawnEntryPose");
   long start=T+1_000_000_000L,now=start;
   motion.setStyle(DiscMotionStyle.ROLLING);
-  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  motion.enter();motion.ready(T);motion.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   pose.setValue(motion.pose());painted.set(frame,motion.pose());
   var calls=new AtomicInteger();
   motion.close(start,calls::incrementAndGet,true,true);
@@ -95,14 +95,14 @@ public class ReturnHandoffTest {
   }
   check(motion.finished()&&calls.get()==1,"paced rolling return completes once after drawing resumes");
 
-  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  motion.enter();motion.ready(T);motion.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   pose.setValue(motion.pose());painted.set(frame,null);now=start;
   motion.close(start,calls::incrementAndGet,true,true);
   for(int i=0;i<60&&motion.closing();i++)advance.invoke(frame,now+=16_000_000L);
   check(motion.finished()&&calls.get()==2,"an attached Canvas without paints cannot prevent return");
 
   widget.set(frame,null);
-  motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+  motion.enter();motion.ready(T);motion.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   motion.close(start,calls::incrementAndGet,true,true);
   advance.invoke(frame,start+650_000_000L);
   check(motion.finished()&&calls.get()==3,"a detached Canvas finishes using elapsed time");
@@ -122,7 +122,7 @@ public class ReturnHandoffTest {
   var close=type.getDeclaredMethod("closeMotion",long.class,Runnable.class,boolean.class);close.setAccessible(true);
   long start=T+1_000_000_000L;
   for(boolean disc:new boolean[]{true,false}){
-   motion.enter();motion.ready(T);motion.tick(T+940_000_000L);
+   motion.enter();motion.ready(T);motion.tick(T+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
    var calls=new AtomicInteger();
    Runnable returnToPlayer=()->{
     check(pose.getValue().equals(motion.pose()),"host callback receives the final pose");

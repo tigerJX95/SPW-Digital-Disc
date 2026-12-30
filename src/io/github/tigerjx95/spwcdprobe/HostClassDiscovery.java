@@ -13,13 +13,15 @@ final class HostClassDiscovery {
     private static final List<String> MARKERS = List.of(
             "FullScreenCover", "FloatPlaybackCover", "LocalPlayerSheetState");
 
-    record Targets(String owner, String caller, String local, String painter, String songs) {
-        Targets(String owner,String caller,String local,String painter){this(owner,caller,local,painter,null);}
+    record Targets(String owner, String caller, String local, String painter, String songs,
+                   String playbackReader, boolean knownShader) {
+        Targets(String owner,String caller,String local,String painter){this(owner,caller,local,painter,null,null,true);}
     }
     private static final byte[] SONG_SORT = "track_screen_sort_descending".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-    private static boolean songsModel(byte[] bytes) {
-        for(int i=0;i<=bytes.length-SONG_SORT.length;i++)
-            if(bytes[i]==SONG_SORT[0] && Arrays.equals(bytes,i,i+SONG_SORT.length,SONG_SORT,0,SONG_SORT.length)) return true;
+    private static final byte[] REFERENCE = "rememberImageBitmapReference".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static boolean contains(byte[] bytes,byte[] key) {
+        for(int i=0;i<=bytes.length-key.length;i++)
+            if(bytes[i]==key[0] && Arrays.equals(bytes,i,i+key.length,key,0,key.length)) return true;
         return false;
     }
 
@@ -56,7 +58,7 @@ final class HostClassDiscovery {
     static Targets discover(Path archive) throws IOException {
         var candidates = new HashMap<String, String>();
         ClassReader painter = null;
-        String songs = null;
+        String songs = null, playbackReader = null;
         long scannedBytes = 0;
         try (var zip = new ZipFile(archive.toFile())) {
             var entries = zip.entries();
@@ -74,7 +76,12 @@ final class HostClassDiscovery {
                 scannedBytes += bytes.length;
                 if (scannedBytes > 128L * 1024 * 1024) throw new IOException("Host discovery scan limit exceeded");
                 var reader = new ClassReader(bytes);
-                if(songsModel(bytes)) songs=reader.getClassName().replace('/', '.');
+                if(contains(bytes,SONG_SORT)) songs=reader.getClassName().replace('/', '.');
+                if(contains(bytes,REFERENCE) && HostContract.isPlaybackReader(reader)){
+                    if(!path.equals(reader.getClassName()+".class"))throw new IOException("Playback reader path mismatch");
+                    if(playbackReader!=null)throw new IOException("Ambiguous playback bitmap reader");
+                    playbackReader=reader.getClassName().replace('/','.');
+                }
                 if (CoverPainterIdentity.candidate(reader)) {
                     if (!path.equals(reader.getClassName() + ".class")) {
                         throw new IOException("Painter name differs from archive entry: " + path);
@@ -95,9 +102,10 @@ final class HostClassDiscovery {
             if (!candidates.containsKey(marker)) throw new IOException("Missing Kotlin Metadata marker: " + marker);
         }
         if (painter == null) throw new IOException("Missing cover painter structure");
-        CoverPainterIdentity.verify(painter);
+        boolean knownShader=CoverPainterIdentity.verified(painter);
+        if(!knownShader)HostContract.checkShader(painter);
         return new Targets(candidates.get(MARKERS.get(0)), candidates.get(MARKERS.get(1)),
-                candidates.get(MARKERS.get(2)), painter.getClassName().replace('/', '.'),songs);
+                candidates.get(MARKERS.get(2)), painter.getClassName().replace('/', '.'),songs,playbackReader,knownShader);
     }
 
     private static Set<String> metadataMarkers(ClassReader reader) {
@@ -128,17 +136,32 @@ final class HostClassDiscovery {
         String callerName = caller.replace('.', '/');
         try (var in = loader.getResourceAsStream(callerName + ".class")) {
             if (in == null) throw new IOException("Missing Hook caller: " + caller);
-            var reader = new ClassReader(in);
+            var reader = new ClassReader(in) {
+                int offset;
+                @Override protected void readBytecodeInstructionOffset(int offset) {
+                    this.offset = offset;
+                }
+            };
             if (!callerName.equals(reader.getClassName())) {
                 throw new IOException("Hook caller name differs from class resource: " + caller);
             }
             reader.accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                    int required = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+                    boolean expectedCaller = (access & required) == required
+                            && desc.equals("(ZZLandroidx/compose/runtime/Composer;II)V");
                     return new MethodVisitor(Opcodes.ASM9) {
+                        // The plugin passes the original arguments explicitly. Reject a call
+                        // that asks Compose to replace any of them with a default value.
+                        int zeroOffset = -2;
+                        @Override public void visitInsn(int opcode) {
+                            if (opcode == Opcodes.ICONST_0) zeroOffset = reader.offset;
+                        }
                         @Override public void visitMethodInsn(int opcode, String target, String method, String desc, boolean itf) {
                             if (owner.equals(target) && cover.getName().equals(method) && descriptor.equals(desc)) {
                                 matches[0]++;
-                                if (opcode != Opcodes.INVOKESTATIC || itf) invalidCall[0] = true;
+                                if (!expectedCaller || opcode != Opcodes.INVOKESTATIC || itf
+                                        || zeroOffset + 1 != reader.offset) invalidCall[0] = true;
                             }
                         }
                     };

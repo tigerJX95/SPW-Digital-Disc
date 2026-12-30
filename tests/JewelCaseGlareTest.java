@@ -42,7 +42,7 @@ public class JewelCaseGlareTest {
     surface.getCanvas().clear(0xff666666);
     renderer.draw(scope,(s,w,h)->{},(s,x,y,d)->true,null,SIDE,1,0,progress,0,
         DiscSettings.Style.CD,DiscSettings.VinylColor.BLACK,DiscSettings.ReelColor.SILVER,
-        album,items.get(2),0,false,JewelCaseRenderer.SheetControls.BOOKLET,true,false,null,0,11,null,icons);
+        album,items.get(2),0,false,JewelCaseRenderer.SheetControls.BOOKLET,true,false,0,11,null,icons,null);
     var page=(Image)layer.get(renderer);
     if(page==null||firstPage!=null&&page!=firstPage)throw new AssertionError("Page rebuilt during normal turn");
     firstPage=page;
@@ -51,7 +51,7 @@ public class JewelCaseGlareTest {
     surface.getCanvas().clear(0xff666666);
     renderer.draw(scope,(s,w,h)->{},(s,x,y,d)->true,null,SIDE,1,0,1,0,
         DiscSettings.Style.CD,DiscSettings.VinylColor.BLACK,DiscSettings.ReelColor.SILVER,
-        album,items.get(track-1),0,false,JewelCaseRenderer.SheetControls.BOOKLET,true,false,null,0,11,null,icons);
+        album,items.get(track-1),0,false,JewelCaseRenderer.SheetControls.BOOKLET,true,false,0,11,null,icons,null);
     var cached=(Image)layer.get(renderer);
     if(track==4&&cached==firstPage)throw new AssertionError("Stale highlight after track change");
     if(cached==null)throw new AssertionError("Missing open booklet raster");

@@ -10,11 +10,13 @@ public class CoverDiscTest {
    var r=new RootRasterTest.Raster(side*3/2,side);
    RootRenderer.paint(r.scope,aspect,r::source,(s,x,y,d)->false,r::path);
    check(r.sourceCalls==2&&r.circles==9,"same source used twice with soft hub finish only");
-   check((r.bitmap.getRGB(side+Math.max(1,side/50),side/2)>>>24)==24,"hole exposes background on visible half");
-   int hub=r.bitmap.getRGB(Math.round(side+side*.49f*.17f),side/2);
+   // At 50% exposure the hub is on the actual right edge of the sleeve.
+   int center=aspect==.5f?side*3/4:side;
+   check((r.bitmap.getRGB(center+Math.max(1,side/50),side/2)>>>24)==24,"hole exposes background on visible half");
+   int hub=r.bitmap.getRGB(Math.round(center+side*.49f*.17f),side/2);
    check((hub>>>24)==255&&(hub>>>16&255)>200&&(hub>>>8&255)>200&&(hub&255)>200,"white source stays visible under translucent hub");
-   check((r.bitmap.getRGB(Math.round(side*1.45f),side/2)>>>24)!=0,"art visible at outer right");
-   check(r.bitmap.getRGB(Math.round(side*1.45f),side/30)==0,"square corners clipped outside disc");
+   check((r.bitmap.getRGB(Math.round(center+side*.45f),side/2)>>>24)!=0,"art visible at outer right");
+   check(r.bitmap.getRGB(Math.round(center+side*.45f),side/30)==0,"square corners clipped outside disc");
    check(r.saved.isEmpty()&&r.graphics.getClip()==null,"clip/transform fully restored");
    if(aspect==1){
     check(r.bitmap.getRGB(5,5)==Color.RED.getRGB(),"full cover top left");

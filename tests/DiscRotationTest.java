@@ -25,6 +25,53 @@ public class DiscRotationTest {
   r.sample("speed",true,true,true,t,fast);
   near(r.sample("speed",true,true,true,t+3_120_000_000L,slow),90,"speed change integrates old rate up to the change");
   near(r.sample("speed",true,true,true,t+10_620_000_000L,slow),180,"new rate continues from same angle");
+  for(DiscSpeed speed:DiscSpeed.values()){
+   long period=speed.rotationPeriod;
+   r.reset();
+   long now=3_000_000_000L;
+   r.sample("new",true,true,true,now,period);
+   r.parkOnHinge(64,now);
+   now+=85_000_000_000L;
+   near(r.sample("new",true,true,true,now,period),64,"parked lid excludes listening time");
+   near(r.angleAt(now),64,"first visible angle");
+   for(int i=0;i<35;i++){
+    now+=16_000_000L;
+    near(r.sample("new",true,true,true,now,period),64,"lid ignores playback timer");
+    near(r.angleAt(now+8_000_000L),64,"no interpolated spin");
+   }
+   r.parkOnHinge(88,now);
+   near(r.angleAt(now+=431_000_000L),64,"no timer debt from blocked render or reversal");
+   r.leaveHinge(now);
+   float v=64;
+   for(int i=0;i<15;i++){
+    now+=16_000_000L;
+    float step=r.sample("new",true,true,true,now,period);
+    if(!(step>v&&step-v<=(360f*16_000_000L/period)+.0001f))throw new AssertionError("bounded ramp");
+    v=step;
+   }
+   near(v,64+360*.12f/(period/1e9f),"240ms smooth start once after open draw");
+   near(r.sample("new",true,false,true,now,period),v,"pause holds pose");
+   r.parkOnHinge(v,now);
+   now+=50_000_000_000L;
+   near(r.angleAt(now),v,"paused during opening");
+   r.leaveHinge(now);
+   near(r.angleAt(now+=1_000_000_000L),v,"opening while paused never starts rotation");
+   near(r.sample("new",true,true,true,now,period),v,"resume");
+   float eased=r.sample("new",true,true,true,now+=16_000_000L,period);
+   if(!(eased>v&&eased-v<.01f))throw new AssertionError("soft resume");
+   r.leaveHinge(now);
+   near(r.angleAt(now),eased,"handoff to timer");
+   near(r.angleAt(now+224_000_000L),v+360*.12f/(period/1e9f),"second release cannot restart ramp");
+   r.parkOnHinge(eased,now);
+   near(r.sample("reset",true,true,true,now,period),0,"album identity while closed");
+   r.parkOnHinge(128,now);
+   near(r.angleAt(now),0,"old angle not reused");
+   near(r.sample("reset",false,true,true,now,period),0,"switch off in viewer");
+   r.leaveHinge(now);
+   near(r.angleAt(now+500_000_000L),0,"disabled during opening");
+   r.reset();
+  }
+  System.out.println("PASS three speed ramps, hidden listening, pause, album changes and early handoff");
   System.out.println("PASS rotation clock: speed, pause/resume, hidden/readiness freeze, modulo, track reset, toggle reset, lifecycle reset and null media");
  }
 }

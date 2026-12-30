@@ -29,9 +29,13 @@ public class HostBindingsTest {
  static void checkSheetBinding(){
   var sheet=new RenamedSheet();
   var binding=SheetStateBinding.resolve(RenamedSheet.class);
+  check(binding.artworkStage(null)==SheetStateBinding.ArtworkStage.HIDDEN,"unattached sheet has no layer");
   for(boolean expanded:new boolean[]{false,true})for(boolean settled:new boolean[]{false,true}){
    sheet.expanded=expanded;sheet.settled=settled;
    check(binding.visible(sheet)==(expanded&&settled),"both renamed visibility conditions required");
+   var expected=expanded!=settled?SheetStateBinding.ArtworkStage.MOVING:
+       expanded?SheetStateBinding.ArtworkStage.SETTLED:SheetStateBinding.ArtworkStage.HIDDEN;
+   check(binding.artworkStage(sheet)==expected,"native artwork follows either signal, no premature disc");
   }
   for(Class<?> invalid:java.util.List.of(Renamed.class,ExtraSheet.class)){
    try{SheetStateBinding.resolve(invalid);throw new AssertionError("unexpected sheet shape accepted");}

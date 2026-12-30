@@ -36,7 +36,7 @@ final class RenderWarmup {
    var scope=new CanvasDrawScope();
    var params=scope.getDrawParams();
    params.setCanvas(SkiaBackedCanvas_skikoKt.asComposeCanvas(surface.getCanvas()));
-   params.getClass().getMethod("setSize-uvyYCjk",long.class).invoke(params,RootRenderer.pack(target.width(),target.height()));
+   ComposeHostBindings.setRasterSize(params,RootRenderer.pack(target.width(),target.height()));
    // Use the visible Canvas dimensions for the shader cache without allocating a full-size raster.
    float scale=Math.min((float)WIDTH/target.width(),(float)HEIGHT/target.height());
    params.getCanvas().scale(scale,scale);

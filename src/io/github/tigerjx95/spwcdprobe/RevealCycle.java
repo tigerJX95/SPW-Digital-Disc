@@ -1,12 +1,12 @@
 package io.github.tigerjx95.spwcdprobe;
-/** A new presentation begins only after the host sheet has fully settled. */
+/** Track one visible presentation, including a clicked entry that continues through settling. */
 final class RevealCycle {
  enum Edge { NONE, HIDDEN, SHOWN }
  private boolean initialized,visible;
  boolean visible(){return visible;}
- Edge sample(boolean settledVisible){
-  if(initialized&&visible==settledVisible)return Edge.NONE;
-  initialized=true;visible=settledVisible;
+ Edge sample(boolean presentationVisible){
+  if(initialized&&visible==presentationVisible)return Edge.NONE;
+  initialized=true;visible=presentationVisible;
   return visible?Edge.SHOWN:Edge.HIDDEN;
  }
  void reset(){initialized=false;visible=false;}

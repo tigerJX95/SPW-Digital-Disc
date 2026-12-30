@@ -23,10 +23,10 @@ final class ReflectionRenderer {
  private static final Method CLIP,GRADIENT,BOX_COLOR,RECT;
  static{
   try{
-   CLIP=Canvas.class.getMethod("clipRect-N_I0leg",float.class,float.class,float.class,float.class,int.class);
+   CLIP=ComposeHostBindings.Drawing.CLIP_RECT;
    GRADIENT=Brush.Companion.getClass().getMethod("verticalGradient-8A-3gB4",List.class,float.class,float.class,int.class);
-   BOX_COLOR=Color.class.getMethod("box-impl",long.class);
-   RECT=DrawScope.class.getMethod("drawRect-AsUm42w",Brush.class,long.class,long.class,float.class,DrawStyle.class,ColorFilter.class,int.class);
+   BOX_COLOR=ComposeHostBindings.Drawing.BOX_COLOR;
+   RECT=ComposeHostBindings.Mask.DRAW_RECT;
   }catch(Exception e){throw new ExceptionInInitializerError(e);}
  }
  private final Supplier<Paint> paints;
@@ -40,6 +40,9 @@ final class ReflectionRenderer {
   draw(scope,width,new Band(side,gap,height,.18f),Float.POSITIVE_INFINITY,content);
  }
  void draw(DrawScope scope,float width,Band band,float clipBottom,Content content)throws Exception{
+  draw(scope,width,band,clipBottom,0,content);
+ }
+ void draw(DrawScope scope,float width,Band band,float clipBottom,float inset,Content content)throws Exception{
   float top=band.top(),end=band.bottom(),bottom=Math.min(end,clipBottom);
   if(band.edge()<=0||width<=0||bottom<=top)return;
   if(layer==null)layer=paints.get();
@@ -51,8 +54,8 @@ final class ReflectionRenderer {
   Canvas canvas=scope.getDrawContext().getCanvas();
   canvas.save();
   try{
-   CLIP.invoke(canvas,0f,top,width,bottom,1);
-   canvas.saveLayer(new Rect(0,top,width,bottom),layer);
+   CLIP.invoke(canvas,inset,top,width-inset,bottom,1);
+   canvas.saveLayer(new Rect(inset,top,width-inset,bottom),layer);
    try{
     canvas.save();
     try{canvas.translate(0,band.edge()+top);canvas.scale(1,-1);content.draw();}finally{canvas.restore();}

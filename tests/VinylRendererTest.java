@@ -47,12 +47,14 @@ public class VinylRendererTest {
    if(color!=DiscSettings.VinylColor.BLACK){
     int ring=sample.bitmap.getRGB(680,200);
     check(ringPixels.add(ring),"runout has a distinct tint for "+color);
-    ringOpacities.add(ring>>>24);
-    // Sample the bright runout at the same radius and phase as the test.4.5 reference.
+    boolean gold=color==DiscSettings.VinylColor.AMBER;
+    if(gold)check((ring>>>24)==243,"gold inner rim density");
+    else ringOpacities.add(ring>>>24);
+    // Sample the bright runout at the same radius and phase as the reference (RC23 for gold, test.4.5 for other colors).
     int original=switch(color){
      case BLUE -> 0xac2eb3d5;
      case GREEN -> 0xaa57ba87;
-     case AMBER -> 0xa9d2a144;
+     case AMBER -> 0xf3fa930a;
      case PURPLE -> 0xabb68edd;
      case PINK -> 0xa9df8bb1;
      case RED -> 0xafdf767f;
@@ -65,7 +67,7 @@ public class VinylRendererTest {
     var tint=new Color(face,true);
     int high=Math.max(tint.getRed(),Math.max(tint.getGreen(),tint.getBlue()));
     int low=Math.min(tint.getRed(),Math.min(tint.getGreen(),tint.getBlue()));
-    check(tint.getAlpha()>85&&tint.getAlpha()<120&&high-low>=40,"colored shadows retain tint and translucency for "+color);
+    check((gold?tint.getAlpha()==232:tint.getAlpha()>85&&tint.getAlpha()<120)&&high-low>=40,"colored shadows retain tint and translucency for "+color);
     shadowOpacity.put(color,tint.getAlpha());
    }
    if(color==DiscSettings.VinylColor.PINK){
@@ -78,7 +80,7 @@ public class VinylRendererTest {
    check(sample.sourceCalls==2&&sample.bitmap.getRGB(600,200)==0,"colored vinyl keeps cover label and transparent hole");
   }
   check(Collections.max(ringOpacities)-Collections.min(ringOpacities)<=8,"colored runouts retain similar opacity across the palette");
-  check(shadowOpacity.get(DiscSettings.VinylColor.RED)>shadowOpacity.get(DiscSettings.VinylColor.AMBER)+5
+  check(shadowOpacity.get(DiscSettings.VinylColor.RED)>shadowOpacity.get(DiscSettings.VinylColor.BLUE)+5
       &&shadowOpacity.get(DiscSettings.VinylColor.RED)>shadowOpacity.get(DiscSettings.VinylColor.PINK)+5,
       "the deeper red pigment holds its color over a bright background");
   var blue=new RootRasterTest.Raster(800,400);
@@ -120,14 +122,16 @@ public class VinylRendererTest {
    if(radius>.50&&radius<.95){sum+=sample.bitmap.getRGB(x,y)>>>24;count++;}
   }
   double transmittance=1-sum/(255.*count);
-  check(transmittance>.45&&transmittance<.61,"translucent test.4.5 base remains visible through the groove field for "+color);
+  if(color==DiscSettings.VinylColor.AMBER)
+   check(transmittance>.052&&transmittance<.064,"dense honey-gold proof retains background transmission");
+  else check(transmittance>.45&&transmittance<.61,"translucent test.4.5 base remains visible through the groove field for "+color);
   int lip=sample.bitmap.getRGB(795,200),body=sample.bitmap.getRGB(735,200);
   check((lip>>>24)>(body>>>24),"the original tinted rim is distinct from the body");
-  // Sample inside the ring and all the way through its taper, using the test.4.5 render.
+  // Sample inside the ring and all the way through its taper, using the corresponding reference render.
   int[] reference=switch(color){
     case BLUE -> new int[]{0xab2eb3d5,0x992bafcf,0x8526a7c5,0x7625a2c0,0x6c219cb8};
     case GREEN -> new int[]{0xaa56bc86,0x9753b682,0x824eb27f,0x7349ab7a,0x6946a875};
-    case AMBER -> new int[]{0xa8d1a144,0x95cf9f44,0x80cb9b42,0x71c99c41,0x67c99940};
+    case AMBER -> new int[]{0xf3fa930a,0xf0f88e09,0xedf68805,0xebf58303,0xe9f58001};
     case PURPLE -> new int[]{0xabb68cdd,0x98b288d7,0x84ac83cf,0x75a67cc9,0x6ba07ac1};
     case PINK -> new int[]{0xa8df8cb0,0x95db8baf,0x80d389ab,0x71cd8aa9,0x67cb88a8};
     case RED -> new int[]{0xaedf777e,0x9dd86e7a,0x89cd6572,0x7bc55b6c,0x72bc5367};
@@ -138,7 +142,7 @@ public class VinylRendererTest {
    int actual=sample.bitmap.getRGB(xPositions[i],200);
    for(int shift=0;shift<32;shift+=8)
     check(Math.abs((actual>>>shift&255)-(reference[i]>>>shift&255))<=1,
-        "runout pigment and transmission match test.4.5 at "+xPositions[i]+" for "+color);
+        "runout pigment and transmission match the reference at "+xPositions[i]+" for "+color);
   }
  }
  private static void checkBlackGroovesAtMultipleSizes()throws Exception{
@@ -323,6 +327,7 @@ public class VinylRendererTest {
     }
     int flank=cached.bitmap.getRGB(600+135,200),upper=cached.bitmap.getRGB(600,200-135);
     if(color==DiscSettings.VinylColor.BLACK)check((upper&255)>(flank&255)+25,"black vinyl retains fixed highlights");
+    else if(color==DiscSettings.VinylColor.AMBER)check((flank>>>24)>=230&&(flank>>>24)<241,"prepared gold density");
     else check((flank>>>24)>85&&(flank>>>24)<120,"colored vinyl retains translucency");
    }
   }

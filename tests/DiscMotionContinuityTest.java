@@ -4,8 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class DiscMotionContinuityTest {
  static final long T=1_000_000_000L;
  static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
- static DiscTransition entry(boolean page){var m=new DiscTransition();if(page){m.enter();m.ready(T);m.tick(T+240_000_000L);}else{m.trackChanged();m.trackReady(T);}return m;}
- static long start(boolean page){return T+(page?240_000_000L:0);}
+ static DiscTransition entry(boolean page){var m=new DiscTransition();if(page){m.enter();m.ready(T);m.tick(T+DiscTransition.PRIMARY_COVER_NS);}else{m.trackChanged();m.trackReady(T);}return m;}
+ static long start(boolean page){return T+(page?DiscTransition.PRIMARY_COVER_NS:0);}
  static float exposure(long elapsed){var m=entry(false);m.tick(T+elapsed);return m.pose().exposed();}
  static void checkVisibleFrames(boolean page){
   var motion=new DiscTransition();
@@ -30,7 +30,59 @@ public class DiscMotionContinuityTest {
   }
   check(missed==2&&motion.phase()==DiscTransition.Phase.OPEN,"both paths finish after repaint resumes");
  }
+ private static DiscTransition opening(DiscSpeed speed){
+  var m=new DiscTransition();
+  m.setSpeed(speed);m.setStyle(DiscMotionStyle.JEWEL_CASE);m.enter();m.ready(T);
+  return m;
+ }
+ private static void caseFrameStamps(){
+  int samples=0;
+  for(var speed:DiscSpeed.values())for(int hz:new int[]{60,75,90,120,144,165,240}){
+   var m=opening(speed);
+   var ideal=opening(speed);
+   long period=Math.round(1e9/hz);
+   long stamp=7*T;
+   for(int i=1;i<=300&&m.entryAnimating();i++){
+    long expected=T+i*period;
+    // The listener alternates between punctual and half a frame late.
+    long arrival=expected+(i%2==0?period/2:0);
+    m.tickEntryFrame(arrival,true,stamp+i*period);
+    ideal.tick(expected);
+    check(m.pose().equals(ideal.pose()),"callback jitter changed case pose at "+hz+" Hz frame "+i);
+    samples++;
+   }
+   check(m.phase()==DiscTransition.Phase.OPEN,"jittered case must finish at the original frame");
+  }
+  var m=opening(DiscSpeed.STANDARD);
+  var ref=opening(DiscSpeed.STANDARD);
+  long now=T,expected=T;
+  // Real timer steps, coalescing and invalid stamps must break a consecutive
+  // pair. The next real frame must not replay already displayed travel.
+  for(long[] row:new long[][]{
+      {16,1000,1,16},{24,1016,1,16},{8,0,1,8},{5,1032,1,5},{17,1048,0,0},
+      {5,1064,1,5},{11,1064,1,11},{12,1000,1,12},{35,1016,1,25},
+      {17,1400,1,17},{241,1641,1,25},{16,1657,1,16}}){
+   now+=row[0]*1_000_000L;expected+=row[3]*1_000_000L;
+   m.tickEntryFrame(now,row[2]!=0,row[1]*1_000_000L);
+   ref.tick(expected);
+   check(m.pose().equals(ref.pose()),"missed paint, fallback, cap or clock discontinuity at "+now);
+  }
+  m.enter();m.ready(T);m.tickEntryFrame(T+6_000_000L,true,1_673_000_000L);
+  ref=opening(DiscSpeed.STANDARD);ref.tick(T+6_000_000L);
+  check(m.pose().equals(ref.pose()),"reopening must not inherit an earlier timestamp");
+  for(var style:new DiscMotionStyle[]{DiscMotionStyle.CLASSIC,DiscMotionStyle.ROLLING}){
+   m=new DiscTransition();m.setStyle(style);m.enter();m.ready(T);
+   ref=new DiscTransition();ref.setStyle(style);ref.enter();ref.ready(T);
+   for(int i=1;i<=68;i++){
+    now=T+i*16_000_000L+(i%2)*4_000_000L;
+    m.tickEntryFrame(now,true,6*T+i*16_000_000L);ref.tick(now);
+    check(m.pose().equals(ref.pose()),"non-case entry changed");
+   }
+  }
+  System.out.println("PASS case clock: "+samples+" jittered poses, 3 speeds, 7 rates, timer, coalescing, clock reset and other styles");
+ }
  public static void main(String[] args){
+  caseFrameStamps();
   checkVisibleFrames(true);checkVisibleFrames(false);
   // Quiet start/end: distance in the first/last 10 ms is much lower than the
   // middle 10 ms. Each endpoint remains exactly bounded and unchanged in time.

@@ -9,6 +9,9 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "io.github.tigerjx95.spwcdprobe"
 TESTS = (
+    "FramePacingTest",
+    "CaseLightTest",
+    "CaseDwellTest",
     "DiscTransitionTest",
     "DiscMotionStyleTest",
     "RevealCycleTest",
@@ -22,6 +25,8 @@ TESTS = (
     "DiscArtworkTest",
     "LocalDiscServiceTest",
     "LocalDiscFixTest",
+    "NumberedDiscArtworkTest",
+    "DiscDirectoryBudgetTest",
     "LocalDiscReuseTest",
     "LocalDiscRetryTest",
     "CrossAlbumCacheTest",

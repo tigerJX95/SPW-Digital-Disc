@@ -22,7 +22,7 @@ public class FirstRevealPreparationTest {
   ctor.setAccessible(true);
   var frame=ctor.newInstance(plugin);
   var prepare=type.getDeclaredMethod("prepareHiddenDisc",DrawScope.class,float.class,int.class,float.class,
-      boolean.class,DiscSettings.Style.class,DiscSettings.VinylColor.class,DiscSettings.ReelColor.class,
+      boolean.class,DiscSettings.Style.class,DiscSettings.VinylDye.class,DiscSettings.ReelColor.class,boolean.class,
       Supplier.class,Supplier.class);
   prepare.setAccessible(true);
   var raster=new RootRasterTest.Raster(480,240);
@@ -38,14 +38,30 @@ public class FirstRevealPreparationTest {
   var blue=DiscSettings.VinylColor.BLUE;
   var silver=DiscSettings.ReelColor.DEFAULT;
 
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,paths,pendingStatus);
+  prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,false,paths,pendingStatus);
   check(raster.masks.isEmpty(),"pending lookup must wait for a usable result");
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,paths,customStatus);
+  prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,false,paths,customStatus);
   check(raster.masks.isEmpty(),"resolved custom image bypasses generated artwork");
-  prepare.invoke(frame,raster.scope,0f,0,1f,false,vinyl,red,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,0,1f,false,vinyl,red,silver,false,paths,generatedStatus);
   check(raster.masks.isEmpty(),"zero exposure skips preparation");
 
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,paths,generatedStatus);
+  // Hold the publication lock to make the queue check independent of worker timing.
+  var surfaces=CdPageProbePlugin.class.getDeclaredField("vinylSurfaceRaster");
+  surfaces.setAccessible(true);
+  var requested=DiscSurfaceRaster.class.getDeclaredField("requested");
+  requested.setAccessible(true);
+  try(var cache=new DiscSurfaceRaster<DiscSettings.VinylDye>(ignored->new DiscSurfaceRaster.Raster(){
+   public void draw(DrawScope target,float x,float y,float size){}
+   public void close(){}
+  },message->{},System::nanoTime,"TEST")){
+   surfaces.set(plugin,cache);
+   synchronized(cache){
+    prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,true,paths,generatedStatus);
+    check(requested.get(cache)==null&&raster.masks.size()==3,"pattern warms only the label, hole and spindle without a solid surface or groove paths");
+    prepare.invoke(frame,raster.scope,0f,100,1f,false,vinyl,red,silver,false,paths,generatedStatus);
+    check(requested.get(cache)!=null,"solid vinyl still prepares its raster");
+   }
+  }finally{surfaces.set(plugin,null);}
   int preparedPaths=raster.masks.size();
   check(preparedPaths>0,"late lookup prepares the current style while the disc is still hidden");
   RootRenderer.paint(raster.scope,1f,raster::source,(s,x,y,d)->false,paths,.1f,100,false,null,0f,vinyl,red,false,silver);
@@ -55,21 +71,21 @@ public class FirstRevealPreparationTest {
   // must prepare the corresponding geometry on the next hidden pass.
   var classic=DiscSettings.Style.BLACK_VINYL;
   var black=DiscSettings.VinylColor.BLACK;
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,classic,black,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,100,1f,false,classic,black,silver,false,paths,generatedStatus);
   int classicPaths=raster.masks.size();
   check(classicPaths>preparedPaths,"same frame prepares a newly selected style");
   RootRenderer.paint(raster.scope,1f,raster::source,(s,x,y,d)->false,paths,.1f,100,false,null,0f,classic,black,false,silver);
   check(raster.masks.size()==classicPaths,"first reveal after changing style reuses prepared artwork");
 
-  prepare.invoke(frame,raster.scope,0f,100,2f,true,vinyl,blue,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,100,2f,true,vinyl,blue,silver,false,paths,generatedStatus);
   int trimmedPaths=raster.masks.size();
   check(trimmedPaths>classicPaths,"preparation follows a new finish and trimmed cover dimensions");
   RootRenderer.paint(raster.scope,2f,raster::source,(s,x,y,d)->false,paths,.1f,100,false,null,0f,vinyl,blue,true,silver);
   check(raster.masks.size()==trimmedPaths,"first reveal uses the same radius as the prewarm");
-  prepare.invoke(frame,raster.scope,0f,100,2f,true,vinyl,blue,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,100,2f,true,vinyl,blue,silver,false,paths,generatedStatus);
   check(raster.masks.size()==trimmedPaths,"repeated hidden frames do not rebuild hot geometry");
   var cd=DiscSettings.Style.CD;
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,cd,black,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,100,1f,false,cd,black,silver,false,paths,generatedStatus);
   var live=liveFinishes();
   var cdCache=RootRenderer.Finishes.class.getDeclaredField("cd");
   cdCache.setAccessible(true);
@@ -79,7 +95,7 @@ public class FirstRevealPreparationTest {
   check(cdCache.get(live)==cdFinish,"first CD draw reuses the prepared finish");
 
   var reel=DiscSettings.Style.REEL;
-  prepare.invoke(frame,raster.scope,0f,100,1f,false,reel,black,silver,paths,generatedStatus);
+  prepare.invoke(frame,raster.scope,0f,100,1f,false,reel,black,silver,false,paths,generatedStatus);
   int reelPaths=raster.masks.size();
   var reelCache=RootRenderer.Finishes.class.getDeclaredField("reel");
   reelCache.setAccessible(true);

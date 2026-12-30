@@ -33,10 +33,16 @@ record AlbumArtworkDirectory(Path path,DirectoryIdentity identity,DirectoryStrea
    throw error;
   }
  }
+ Path verifiedPath()throws DirectoryChanged{verify();return identity.realPath();}
  void verify()throws DirectoryChanged{
   try{if(identity.equals(DirectoryIdentity.read(path)))return;}
   catch(IOException|SecurityException ignored){}
   throw new DirectoryChanged();
+ }
+ boolean directChildOf(Path parent)throws IOException{
+  // Check the directory actually opened, including on a later page read.
+  return Files.isDirectory(path,NOFOLLOW_LINKS)&&path.getFileName()!=null
+      &&identity.realPath().equals(parent.toRealPath().resolve(path.getFileName()));
  }
  Stamp stamp(Path file)throws IOException{
   verify();
@@ -69,11 +75,12 @@ record AlbumArtworkDirectory(Path path,DirectoryIdentity identity,DirectoryStrea
   if(!observed.equals(stamp(file)))throw new IOException("image changed while decoding");
   return bytes;
  }
- InputStream read(Path file)throws IOException{
+ InputStream read(Path file)throws IOException{return Channels.newInputStream(channel(file));}
+ java.nio.channels.SeekableByteChannel channel(Path file)throws IOException{
   verify();
   Path name=file.getFileName();
-  return secure==null?Files.newInputStream(identity.realPath().resolve(name),NOFOLLOW_LINKS):
-   Channels.newInputStream(secure.newByteChannel(name,Set.of(StandardOpenOption.READ,NOFOLLOW_LINKS)));
+  var flags=Set.<OpenOption>of(StandardOpenOption.READ,NOFOLLOW_LINKS);
+  return secure==null?Files.newByteChannel(identity.realPath().resolve(name),flags):secure.newByteChannel(name,flags);
  }
  @Override public void close()throws IOException{stream.close();}
  static final class DirectoryChanged extends IOException {}
@@ -88,6 +95,7 @@ record AlbumArtworkDirectory(Path path,DirectoryIdentity identity,DirectoryStrea
   }
  }
 
+ private static final java.util.regex.Pattern SCHEME=java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*:");
  static Path audioPath(String song){
   if(song==null||song.isBlank())return null;
   try{
@@ -95,7 +103,8 @@ record AlbumArtworkDirectory(Path path,DirectoryIdentity identity,DirectoryStrea
    if(song.regionMatches(true,0,"file:",0,5))file=fileUrl(song);
    else{
     boolean drive=song.length()>2&&Character.isLetter(song.charAt(0))&&song.charAt(1)==':'&&(song.charAt(2)=='\\'||song.charAt(2)=='/');
-    if(!drive&&song.matches("^[A-Za-z][A-Za-z0-9+.-]*:.*"))return null;
+    // Test only the prefix. Never let a line break in a URI turn it into a local path.
+    if(!drive&&song.indexOf(':')>=0&&SCHEME.matcher(song).lookingAt())return null;
     file=Paths.get(song);
    }
    return file.toAbsolutePath().normalize();

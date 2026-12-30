@@ -65,7 +65,7 @@ public class FrontRendererTest {
   var mirrored=render(50,1,true,true,true);var backMirror=render(50,1,false,true,true);
   check(mirrored.bitmap.getRGB(180,284)!=backMirror.bitmap.getRGB(180,284),"reflection uses the same front/back ordering in overlap");
   check(mirrored.bitmap.getRGB(10,242)==0,"reflection gap stays transparent");
-  DiscTransition motion=new DiscTransition();long t=1_000_000_000L;motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  DiscTransition motion=new DiscTransition();long t=1_000_000_000L;motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   AtomicInteger returns=new AtomicInteger();motion.close(t+950_000_000L,returns::incrementAndGet,true);motion.tick(t+1_600_000_000L);
   check(returns.get()==1&&motion.finished()&&equal(empty.bitmap,render(50,motion.pose().exposed(),true,true,false).bitmap),"normal retract finishes once without front-disc residue");
   System.out.println("PASS front/back production rasters: local/generated 0/25/50/75/100, opaque overlap, transparent hole over sleeve, zero/full equivalence, 20 whole-disc motion frames, matching reflection order and retract cleanup");

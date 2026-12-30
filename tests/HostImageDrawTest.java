@@ -30,7 +30,7 @@ public class HostImageDrawTest {
   try{
    draw.invoke(realScope,bitmap,0L,0L,0L,0L,1f,null,null,3);
    throw new AssertionError("old null style unexpectedly accepted");
-  }catch(InvocationTargetException e){Class<?> expected=TestHost.v120()?kotlin.NoWhenBranchMatchedException.class:NullPointerException.class;
+  }catch(InvocationTargetException e){Class<?> expected=(TestHost.v120()||TestHost.v121())?kotlin.NoWhenBranchMatchedException.class:NullPointerException.class;
    if(e.getCause().getClass()!=expected)throw e;}
   if(draws.get()!=0)throw new AssertionError("invalid draw reached Canvas");
   System.out.println("PASS reproduced invalid DrawStyle failure using real host LayoutNodeDrawScope with old null DrawStyle");

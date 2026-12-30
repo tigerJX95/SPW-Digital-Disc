@@ -30,6 +30,91 @@ public class DiscSettingsTest {
  }
  static ConfigHelper helper(Path file)throws Exception{return (ConfigHelper)Class.forName(TestHost.helper()).getConstructor(Path.class).newInstance(file);}
  static void flush()throws Exception{SwingUtilities.invokeAndWait(()->{});}
+ static void nativeChoicesSurviveAppearanceSave()throws Exception{
+  for(String legacy:new String[]{"CLEAR_CASE","GATEFOLD_CASE","3","唱片盒（透明盒）","唱片盒（双折纸盒）"}){
+   var profile=Files.createTempDirectory("combined-mode").resolve("config.json");
+   var store=helper(profile);
+   boolean clear=legacy.equals("CLEAR_CASE")||legacy.contains("透明");
+   var expected=clear?Packaging.JEWEL:Packaging.GATEFOLD;
+   store.set(MOTION_STYLE_KEY,legacy);
+   store.set(PACKAGING_KEY,clear?"GATEFOLD":"JEWEL");
+   store.set(DiscExposure.KEY,67f);
+   check(store.save(),"seed");
+   for(int restart=0;restart<2;restart++){
+    try(var settings=new DiscSettings(new Manager(profile,helper(profile)),v->{})){
+     var choice=settings.entrySettings();
+     check(choice.motionStyle()==DiscMotionStyle.JEWEL_CASE&&choice.packaging()==expected&&choice.amount()==67,
+        "combined migration "+legacy);
+     check("JEWEL_CASE".equals(helper(profile).get(MOTION_STYLE_KEY,"")),"native menu restored");
+    }
+   }
+  }
+  var file=Files.createTempDirectory("spw-native-lists").resolve("config.json");
+  var manager=new Manager(file,helper(file));
+  var preferences=helper(file);
+  var current=new java.util.concurrent.atomic.AtomicReference<Values>();
+  var album=AlbumKey.of("A","B","B",2026,"a.flac");
+  var selection=new Appearance(Style.COLORED_VINYL,VinylColor.GREEN,ReelColor.GOLD,
+      VinylLabelFraming.DEFAULT,true,VinylPattern.Shape.CLOUD);
+  try(var settings=new DiscSettings(manager,current::set)){
+   for(String[] labeled:new String[][]{{"唱片盒","双折纸盒"},{"2","1"},{"jewel_case","gatefold"}}){
+    preferences.set(MOTION_STYLE_KEY,labeled[0]);preferences.set(PACKAGING_KEY,labeled[1]);
+    manager.fire(preferences);flush();
+    check(current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE&&current.get().packaging()==Packaging.GATEFOLD,"list encoding");
+   }
+   preferences.set(MOTION_STYLE_KEY,"JEWEL_CASE");
+   preferences.set(PACKAGING_KEY,"GATEFOLD");
+   check(PATTERN_TRANSPARENCY==18,"fixed dye strength");
+   preferences.set("vinyl_pattern_transparency",37.7f);
+   preferences.set(DiscExposure.KEY,68f);
+   check(preferences.save(),"save host lists on separate helper");
+   // Reproduce the coalesced callback before EDT publication.
+   SwingUtilities.invokeAndWait(()->{
+    manager.fire(preferences);
+    check(settings.saveAppearance(selection),"save global on stale manager");
+   });
+   flush();
+   check(current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE&&current.get().packaging()==Packaging.GATEFOLD
+       &&current.get().amount()==68&&current.get().appearance().equals(selection),"native choice overwritten by default dialog");
+   check(settings.saveAlbumAppearance(album,selection),"save album");
+   check(settings.saveCoverFraming(CoverWhiteBorders.Mode.RIGHT,album,AlbumFraming.FOLLOW),"save crop");
+   check(settings.saveOrder(List.of("cd.jpg","disc.png")),"order save");
+   flush();
+   check(current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE&&current.get().packaging()==Packaging.GATEFOLD
+       &&current.get().amount()==68&&current.get().appearanceFor(album).equals(selection),"native choice overwritten by plugin dialogs");
+   var before=current.get();
+   preferences.set("vinyl_pattern_transparency",100f);
+   manager.fire(preferences);flush();
+   check(current.get().equals(before),"obsolete slider ignored");
+   check(settings.watchPreferences()&&settings.watchPreferences(),"monitor configured once");
+   // File changed with no native event. Also test replacement instead of in-place save.
+   preferences.set(PACKAGING_KEY,"JEWEL");
+   check(preferences.save(),"separate helper save");
+   awaitBox(current,Packaging.JEWEL);
+   var tmp=file.resolveSibling("saved.json");
+   var replacement=helper(tmp);
+   replacement.set(MOTION_STYLE_KEY,"JEWEL_CASE");
+   replacement.set(PACKAGING_KEY,"GATEFOLD");
+   check(replacement.save(),"replacement");
+   Files.move(tmp,file,StandardCopyOption.REPLACE_EXISTING);
+   awaitBox(current,Packaging.GATEFOLD);
+   check(current.get().appearance().equals(selection),"changing native lists preserves appearance");
+  }
+  preferences.set(PACKAGING_KEY,"JEWEL");
+  check(preferences.save(),"post-stop save");Thread.sleep(150);flush();
+  check(current.get().packaging()==Packaging.GATEFOLD,"post-stop event");
+  try(var reopened=new DiscSettings(new Manager(file,helper(file)),current::set)){
+   check(current.get().packaging()==Packaging.JEWEL&&current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE
+       &&current.get().appearance().equals(selection),"motion and appearance restart");
+  }
+  System.out.println("PASS stale manager, coalesced UI saves, separate host writer, file replacement, stop and restart");
+ }
+ private static void awaitBox(java.util.concurrent.atomic.AtomicReference<Values> current,Packaging expected)throws Exception{
+  long limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+  while(current.get().packaging()!=expected&&System.nanoTime()<limit)Thread.sleep(20);
+  check(current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE&&current.get().packaging()==expected,
+      "missed native notification, expected "+expected+" got "+current.get().packaging());
+ }
  static void appearanceSurvivesNativeSliderSave()throws Exception{
   Path file=Files.createTempDirectory("disc-appearance").resolve("config.json");
   ConfigHelper nativeSlider=helper(file);
@@ -377,6 +462,7 @@ public class DiscSettingsTest {
   settings.close();check(manager.closes==1,"idempotent close");
   Manager restored=new Manager(file,helper(file));var restart=new ArrayList<Integer>();
   try(DiscSettings next=new DiscSettings(restored,v->{restart.add(v.amount());check(v.localNames().getFirst().equals("disc.png"),"restore ordered filenames");})){check(restart.equals(List.of(75)),"saving search priority leaves unsaved runtime settings out of the host file");}
+  nativeChoicesSurviveAppearanceSave();
   appearanceSurvivesNativeSliderSave();
   orderMigrationAndFailedWrite();
   albumOverridesSurviveRestart();
