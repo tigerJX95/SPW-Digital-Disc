@@ -131,6 +131,7 @@ Both editors let you choose a color and pattern in either order for **Colored vi
 **Pattern selection is independent.** Choose **Color → Match cover** with **Pattern → Random** to pair the cover color with one of the six patterns. Choosing **Solid (no pattern)** keeps the current color.
 
 ### When to pick a color by hand
+![Picking the sky color for Marble. Click Use this color and then Apply.](images/vinyl-picker-en.png)
 
 Choose **Match cover** for the dominant color of the artwork. Choose **Pick color** to sample a specific detail.
 
@@ -172,7 +173,9 @@ https://github.com/user-attachments/assets/e3941598-958a-4aa5-a392-ae91a96079f2
 
 https://github.com/user-attachments/assets/0a2ee3b3-1307-43c8-88de-8587d2932951
 
-![Picking the sky color for Marble. Click Use this color and then Apply.](images/vinyl-picker-en.png)
+### Gatefold carton and lyric insert display
+https://github.com/user-attachments/assets/530c2996-f9c8-428e-955b-a6bf395c8d31
+
 
 ## Cover cropping and disc framing
 
