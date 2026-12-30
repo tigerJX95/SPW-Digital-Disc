@@ -65,14 +65,129 @@ public class ProductionRotationHandoffTest {
   publish.invoke(orbit,a,start,true);
   check(a>0&&published.getValue()==0,"timer alone cannot invalidate a turning lid");
   advanceOrbit.invoke(orbit,start+16_000_000L);
-  check(travel.getValue()>0&&published.getValue()==a,"visible disc samples the lid frame");
+  float midway=a+360f*.016f/20;
+  check(travel.getValue()>0&&Math.abs(published.getValue()-midway)<.0001,"visible disc samples the lid frame between timer ticks");
+  check(turn.angleAt(start)==a,"the display sample cannot advance the playback clock");
+  float visibleAngle=published.getValue();
   travel.setValue(.7f);
   float b=turn.sample("a",true,true,true,start+32_000_000L);
   advanceOrbit.invoke(orbit,start+32_000_000L);
-  check(b>a&&published.getValue()==a,"closed lid suppresses hidden rotation updates");
+  check(b>a&&published.getValue()==visibleAngle,"closed lid suppresses hidden rotation updates");
   shown.setValue(false);travel.setValue(.01f);
   advanceOrbit.invoke(orbit,start+48_000_000L);
-  check(travel.getValue()==0&&published.getValue()==b,"reverse handoff restores the current angle");
+  check(travel.getValue()==0&&Math.abs(published.getValue()-(b+360f*.016f/20))<.0001,"reverse handoff restores the current angle");
+  var record=type.getDeclaredMethod("recordDiscPose",boolean.class,float.class);record.setAccessible(true);
+  var covered=type.getDeclaredField("mountCovered");covered.setAccessible(true);
+  var draw=type.getDeclaredMethod("caseDrawn",float.class,boolean.class,float.class,long.class,long.class);draw.setAccessible(true);
+  var hinge=type.getDeclaredMethod("toggleHinge");hinge.setAccessible(true);
+  var toggle=type.getDeclaredMethod("toggleDisc");toggle.setAccessible(true);
+  for(var speed:DiscSpeed.values())for(boolean take:new boolean[]{false,true}){
+   Object item=constructor.newInstance(plugin);
+   var spin=(DiscRotation)field(item,"rotation");
+   var angle=(MutableState<Float>)field(item,"rotationAngle");
+   var lift=(MutableState<Float>)field(item,"orbitLift");
+   var open=(MutableState<Boolean>)field(item,"orbitOpen");
+   ((MutableState<Float>)field(item,"orbitTravel")).setValue(.999f);
+   ((MutableState<Boolean>)field(item,"orbitShown")).setValue(true);
+   ((DiscTransition)field(item,"motion")).setStyle(DiscMotionStyle.JEWEL_CASE);
+   long now=System.nanoTime()+10_000_000_000L,period=speed.rotationPeriod;
+   spin.sample("one",true,true,true,now-2_000_000_000L,period);
+   float anchor=spin.sample("one",true,true,true,now,period);
+   angle.setValue(anchor);
+   clock.setLong(item,now-16_000_000L);advanceOrbit.invoke(item,now);
+   now+=7_000_000_000L;
+   spin.sample("one",true,true,true,now,period);
+   if(take)toggle.invoke(item);else hinge.invoke(item);
+   clock.setLong(item,now);
+   // The first physical tray faces the viewer but is still covered.
+   advanceOrbit.invoke(item,now+=4_000_000L);
+   covered.setBoolean(item,true);
+   check(!(boolean)record.invoke(item,true,angle.getValue()),"covered mount cannot acknowledge reveal");
+   for(int i=1;i<=7;i++)spin.sample("one",true,true,true,now+i*16_000_000L,period);
+   now+=113_824_000L;
+   clock.setLong(item,now-34_000_000L);
+   advanceOrbit.invoke(item,now);
+   check(Math.abs(lift.getValue()-.068f)<.001f&&angle.getValue()==anchor,"first OPEN gap and hidden time excluded");
+   covered.setBoolean(item,false);check((boolean)record.invoke(item,true,angle.getValue()),"first visible pose");
+   advanceOrbit.invoke(item,now+=16_000_000L);
+   draw.invoke(item,1f,true,angle.getValue(),now,now+100_000L);
+   check(angle.getValue()==anchor&&spin.parked(),"revealing the edge must not start playback rotation");
+   for(int i=1;i<15;i++)advanceOrbit.invoke(item,now+=16_000_000L);
+   float before=angle.getValue();
+   for(int i=1;i<=7;i++)spin.sample("one",true,true,true,now+i*16_000_000L,period);
+   now+=113_824_000L;
+   clock.setLong(item,now-34_000_000L);advanceOrbit.invoke(item,now);
+   check(angle.getValue()==before&&before==anchor,"seven timer ticks must not rotate a swinging lid");
+   if(!take){
+    hinge.invoke(item);clock.setLong(item,now);
+    advanceOrbit.invoke(item,now+=16_000_000L);
+    hinge.invoke(item);clock.setLong(item,now);
+    advanceOrbit.invoke(item,now+=16_000_000L);
+    check(angle.getValue()==anchor&&spin.parked(),"no spin after a reversal");
+   }
+   for(int i=0;i<60&&lift.getValue()<1;i++){
+    advanceOrbit.invoke(item,now+=16_000_000L);
+    check(angle.getValue()==anchor&&spin.parked(),"entire swing holds angle");
+    if(lift.getValue()<1)draw.invoke(item,1f,true,angle.getValue(),now,now+100_000L);
+   }
+   check(lift.getValue()==1,"open completed");
+   // Reaching the numerical endpoint does not imply it has been drawn.
+   check(spin.sample("one",true,true,true,now+=430_965_000L,period)==anchor,"full-open frame outstanding");
+   draw.invoke(item,1f,true,angle.getValue(),now,now+100_000L);
+   now+=100_000L;
+   check(spin.parked()&&spin.angleAt(now)==anchor,"opened at rest");
+   long end=now;
+   if(take){
+    advanceOrbit.invoke(item,now+=20_000_000L);
+    check((float)((MutableState<?>)field(item,"discTravel")).getValue()>JewelCaseDisc.ALIGN,"pickup keeps its first lift tick");
+    check(angle.getValue()==anchor,"pickup can lift before playback restarts");
+   }
+   for(long delay:new long[]{30_000_000L,79_999_999L,80_000_000L}){
+    now=end+delay;
+    publish.invoke(item,spin.sample("one",true,true,true,now,period),now,true);
+    check(spin.parked()==(delay<80_000_000L)&&angle.getValue()==anchor,"exact 80 ms delay");
+   }
+   float step=spin.sample("one",true,true,true,now+16_000_000L,period)-anchor;
+   check(step>0&&step<.01f,"soft start after successful full-open draw and settle");
+   check(Math.abs(spin.angleAt(now+240_000_000L)-anchor-360f*120_000_000L/period)<.0001f,"full 240ms ramp");
+   if(take){
+    advanceOrbit.invoke(item,now+=20_000_000L);
+    check(angle.getValue()>anchor,"rotation starts after opening during lift");
+   }
+   if(!take){
+    publish.invoke(item,63f,now+16_000_000L,true);
+    publish.invoke(item,64f,now+32_000_000L,true);
+    check(angle.getValue()==63f,"still paced");
+    publish.invoke(item,65f,now+47_600_000L,true);
+    check(angle.getValue()==65f,"slightly early second tick does not wait for a third");
+    record.invoke(item,true,65f);
+    publish.invoke(item,66f,now+82_000_000L,true);
+    check(angle.getValue()==66f,"simulate unpainted timer pose");
+    JewelCaseHingeTest.method(type,"toggleHinge",long.class).invoke(item,now+=90_000_000L);
+    check(angle.getValue()==65f&&spin.parked()&&lift.getValue()==1,"stop on last drawn pose before movement");
+    advanceOrbit.invoke(item,now+32_999_999L);
+    check(lift.getValue()==1,"no lid movement during 33 ms hold");
+    advanceOrbit.invoke(item,now+=40_000_000L);
+    check(Math.abs(lift.getValue()-(1-7f/560))<.00001,"first tick spends only the remaining 7 ms");
+    for(int j=0;j<45&&lift.getValue()>0;j++){
+     spin.sample("one",true,true,true,now+=16_000_000L,period);
+     advanceOrbit.invoke(item,now);
+     draw.invoke(item,1f,lift.getValue()>.29f,angle.getValue(),now,now+200_000L);
+     check(angle.getValue()==65f&&spin.parked(),"no closing spin");
+    }
+    check(lift.getValue()==0&&spin.angleAt(now+90_000_000_000L)==65f,"closed remains parked");
+   }
+  }
+  var diag=new JewelCaseOrbit.Timing("OPEN",start);
+  for(int i=0;i<4;i++){
+   long at=start+new long[]{4,118,134,150}[i]*1_000_000L;
+   diag.spin(at,new float[]{222,359.9f,.1f,.4f}[i],i!=0);
+   diag.paint(at,200_000,"HINGE",1,.2f);
+  }
+  String stats=diag.completed(false);
+  check(stats.contains("spinPairs=2 spinFirstUs=134000 spinMaxMilliDeg=300 spinGapMilliDeg=-1"),stats);
+  check(stats.contains("spinVisibleUs=118000 spinMaxIntervalUs=16000"),stats);
+  System.out.println("PASS OPEN/TAKE 3 rates, 7 hidden seconds, 113824us stall, 7 ticks, covered tray, 430965us open draw stall, reversal, hold, 240ms ramp and handoff");
   Object hoverFrame=constructor.newInstance(plugin);
   var hoverMotion=(DiscTransition)field(hoverFrame,"motion");
   var hover=(CoverHover)field(hoverFrame,"coverHover");

@@ -1,4 +1,5 @@
 package io.github.tigerjx95.spwcdprobe;
+import io.github.tigerjx95.spwcdprobe.JewelCaseRenderer.Sheet;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,6 +15,12 @@ public class ContinuousCoverTest {
  static Field field(Class<?> c,String name)throws Exception{var f=c.getDeclaredField(name);f.setAccessible(true);return f;}
  @SuppressWarnings("unchecked") public static void main(String[] args)throws Exception{
   var plugin=new CdPageProbePlugin(new PluginContext("test","1.1.0-test2",".","1.19.0",Channel.MS));
+  // The first sequence checks the full-size, stationary slide before switching to case tests.
+  var settings=(MutableState<DiscSettings.Values>)field(CdPageProbePlugin.class,"displaySettings").get(plugin);
+  var d=settings.getValue();
+  settings.setValue(new DiscSettings.Values(d.amount(),d.front(),d.rotate(),d.appearance(),d.motionSpeed(),
+      d.rotationSpeed(),d.localNames(),d.trimCover(),d.albumStyles(),d.albumFramings(),
+      DiscMotionStyle.CLASSIC,d.packaging()));
   ((MutableState<Boolean>)field(CdPageProbePlugin.class,"enabled").get(plugin)).setValue(true);
   var type=Class.forName(CdPageProbePlugin.class.getName()+"$Frame");var ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);
   if(args.length>0){
@@ -24,6 +31,8 @@ public class ContinuousCoverTest {
    }
    return;
   }
+  PrimaryEntryTest.main(new String[0]);
+  playbackBarAndReturn(ctor.newInstance(plugin));
   Object frame=ctor.newInstance(plugin);
   field(type,"secondary").setBoolean(frame,true);field(type,"sheet").set(frame,new PlayerSheetState());
   ((MutableState<Boolean>)field(type,"ready").get(frame)).setValue(true);
@@ -61,7 +70,7 @@ public class ContinuousCoverTest {
   HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(painter,root,420*420));
   observe.invoke(frame,"album/0.flac",null);resolve.invoke(frame,painter);pass.setValue(painter);
   field(type,"suppressionApplied").setBoolean(frame,true);
-  long now=1_000_000_000L;motion.enter();motion.ready(now);motion.tick(now+940_000_000L);gate.observe("album/0.flac",now);
+  long now=1_000_000_000L;motion.enter();motion.ready(now);motion.tick(now+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);gate.observe("album/0.flac",now);
   for(int i=1;i<=100;i++){
    String song="album/"+i+".flac";
    String outgoing="album/"+(i-1)+".flac";
@@ -148,17 +157,103 @@ public class ContinuousCoverTest {
   System.out.println("Native pixels and settled visibility are doubles; native Windows playback is outside this offline test.");
  }
  @SuppressWarnings("unchecked")
+ private static void playbackBarAndReturn(Object frame)throws Exception{
+  var type=frame.getClass();
+  var stage=type.getDeclaredMethod("sheetCover",SheetStateBinding.ArtworkStage.class);stage.setAccessible(true);
+  var measure=type.getDeclaredMethod("measureBarSlot");measure.setAccessible(true);
+  var sync=type.getDeclaredMethod("syncVisibility",boolean.class);sync.setAccessible(true);
+  var take=type.getDeclaredMethod("takeCoverPass",boolean.class,Object.class);take.setAccessible(true);
+  var ack=type.getDeclaredMethod("paintedReturn",CdPageProbePlugin.DrawCover.class,CoverHandoff.ReturnFrame.class);ack.setAccessible(true);
+  var resolve=type.getDeclaredMethod("resolveCover",Object.class);resolve.setAccessible(true);
+  var keep=(MutableState<Boolean>)field(type,"keepPrimaryCover").get(frame);
+  var slot=(MutableState<?>)field(type,"barSlot").get(frame);
+  var view=(MutableState<Object>)field(type,"viewport").get(frame);
+  var ctor=view.getValue().getClass().getDeclaredConstructors()[0];ctor.setAccessible(true);
+  view.setValue(ctor.newInstance(1640,1024));
+  field(type,"secondary").setBoolean(frame,true);field(type,"sheet").set(frame,new PlayerSheetState());
+  var actual=new Rect(178,233,641,696);
+  var centered=new Rect(588,233,1051,696);
+  var bounds=new AtomicReference<>(centered);
+  var old=(LayoutCoordinates)Proxy.newProxyInstance(type.getClassLoader(),new Class[]{LayoutCoordinates.class},
+      (p,m,a)->true);
+  boolean[] attached={true};long[] size={1357L<<32|763L};
+  var coords=(LayoutCoordinates)Proxy.newProxyInstance(type.getClassLoader(),new Class[]{LayoutCoordinates.class},
+   (p,m,a)->switch(m.getName()){
+    case "isAttached"->attached[0];case "localBoundingBoxOf"->a[0]==old?centered:bounds.get();case "getSize-YbymL2g"->size[0];
+    default->throw new AssertionError(m);
+   });
+  for(String f:List.of("nativeRoot","viewportRoot","widgetRoot"))field(type,f).set(frame,coords);
+  field(type,"widgetWidth").setFloat(frame,1356.96f);field(type,"widgetHeight").setFloat(frame,763.48f);
+  var art=new DiscImage();var source=new HostCoverBridge.Decoded(art);
+  HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(source,coords,463*463));
+  var hidden=SheetStateBinding.ArtworkStage.HIDDEN;
+  var moving=SheetStateBinding.ArtworkStage.MOVING;
+  var settled=SheetStateBinding.ArtworkStage.SETTLED;
+  sync.invoke(frame,false);stage.invoke(frame,hidden);stage.invoke(frame,moving);
+  check(keep.getValue()&&slot.getValue()==null,"native owns the expanding sleeve before layout");
+  stage.invoke(frame,hidden);
+  check(!keep.getValue()&&slot.getValue()==null,"cancel before settling releases the native request");
+  stage.invoke(frame,moving);sync.invoke(frame,true);stage.invoke(frame,settled);measure.invoke(frame);
+  check(slot.getValue()==null,"ignore outgoing centered artwork");
+  var stale=new HostCoverBridge.Decoded(new DiscImage());
+  field(type,"observedSource").set(frame,stale);
+  HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(stale,old,500*500),new HostCoverBridge.Image(source,coords,463*463));
+  bounds.set(actual);measure.invoke(frame);
+  check(slot.getValue()!=null&&field(slot.getValue().getClass(),"bounds").get(slot.getValue()).equals(actual),
+      "direct expansion uses the host's measured left slot");
+  var motion=(DiscTransition)field(type,"motion").get(frame);
+  motion.ready(1_000_000_000L);motion.tick(1_110_000_000L);
+  check(motion.phase()==DiscTransition.Phase.OPENING,"bar keeps its original animation lead");
+  motion.setStyle(DiscMotionStyle.JEWEL_CASE);
+  ((MutableState<Boolean>)field(type,"ready").get(frame)).setValue(true);
+  resolve.invoke(frame,source);
+  check(!(boolean)take.invoke(frame,false,source)&&!(boolean)take.invoke(frame,true,null),"native fallback for absent Canvas or source");
+  attached[0]=false;check(!(boolean)take.invoke(frame,true,source),"no transfer to detached Canvas");
+  attached[0]=true;size[0]=900L<<32|763L;
+  check(!(boolean)take.invoke(frame,true,source),"no transfer using last presentation's size");
+  size[0]=1357L<<32|763L;check((boolean)take.invoke(frame,true,source),"transfer to ready attached Canvas");
+  var pass=(MutableState<Object>)field(type,"passPainter").get(frame);
+  pass.setValue(source);
+  var entry=type.getDeclaredMethod("entryPainted",Object.class);entry.setAccessible(true);
+  motion.enterFromPlaybackBar();
+  ((MutableState<DiscTransition.Pose>)field(type,"pose").get(frame)).setValue(motion.pose());
+  field(type,"suppressionApplied").setBoolean(frame,true);
+  check(!(boolean)entry.invoke(frame,source),"publishing the painter cannot start entry");
+  field(type,"lastPainted").set(frame,source);
+  check(!(boolean)entry.invoke(frame,source),"must paint the initial pose");
+  field(type,"drawnEntryPose").set(frame,motion.pose());
+  check((boolean)entry.invoke(frame,source)&&!(boolean)entry.invoke(frame,stale),"only the drawn source can start");
+  var drawn=field(type,"drawnReturn");
+  var end=new CoverHandoff.ReturnFrame(CoverHandoff.ReturnAdjustment.ZERO,new CoverHandoff.Translation(-410,0),409.5f,464.5f,463f);
+  var previous=new CdPageProbePlugin.DrawCover(source,art,0,false);
+  ack.invoke(frame,previous,end);check(drawn.get(frame)==end,"sleeve actually painted");
+  var next=new HostCoverBridge.Decoded(new DiscImage());
+  resolve.invoke(frame,next);
+  check(drawn.get(frame)==null&&art.closes==1,"replaced print cannot authorize return");
+  check(!(boolean)entry.invoke(frame,source),"image swap also invalidates entry");
+  pass.setValue(next);ack.invoke(frame,previous,end);check(drawn.get(frame)==null,"late old paint");
+  ack.invoke(frame,new CdPageProbePlugin.DrawCover(next,next.pixels(),0,true),end);
+  check(drawn.get(frame)==null,"outgoing track remains ineligible");
+  ack.invoke(frame,new CdPageProbePlugin.DrawCover(next,next.pixels(),0,false),end);
+  check(drawn.get(frame)==end,"new track claims the same geometry only after draw");
+  sync.invoke(frame,false);stage.invoke(frame,moving);
+  check(slot.getValue()==null&&!keep.getValue(),"collapse is not a second entry");
+  stage.invoke(frame,hidden);
+  HostCoverBridge.nodes=List.of();
+  System.out.println("PASS playback bar native slot, aborted expansion, widget eligibility and current print acknowledgement");
+ }
+
+ @SuppressWarnings("unchecked")
  private static void caseRearControl(Object frame)throws Exception{
   var type=frame.getClass();
-  var toggle=type.getDeclaredMethod("toggleRear");toggle.setAccessible(true);
+  var select=type.getDeclaredMethod("selectSheet",Sheet.class,Sheet.class);select.setAccessible(true);
   var clear=type.getDeclaredMethod("clearRear");clear.setAccessible(true);
   var has=type.getDeclaredMethod("hasRearArtwork",PlaybackExtensionPoint.MediaItem.class);has.setAccessible(true);
   var scope=field(type,"caseRearScope");
   var fromMedia=scope.getType().getDeclaredMethod("of",PlaybackExtensionPoint.MediaItem.class);fromMedia.setAccessible(true);
   var current=(MutableState<PlaybackExtensionPoint.MediaItem>)field(type,"caseCurrent").get(frame);
   var controls=(MutableState<JewelCaseRenderer.SheetControls>)field(type,"caseRearControls").get(frame);
-  var showing=(MutableState<Boolean>)field(type,"caseRearShown").get(frame);
-  var cover=(MutableState<Boolean>)field(type,"caseCover").get(frame);
+  var sheet=(MutableState<Sheet>)field(type,"caseSheet").get(frame);
   var page=(MutableState<Integer>)field(type,"casePage").get(frame);
   var motion=(DiscTransition)field(type,"motion").get(frame);
   motion.setStyle(DiscMotionStyle.JEWEL_CASE);
@@ -171,26 +266,40 @@ public class ContinuousCoverTest {
   current.setValue(a);
   scope.set(frame,fromMedia.invoke(null,a));
   page.setValue(2);
-  toggle.invoke(frame);
-  check(!showing.getValue()&&!(boolean)has.invoke(frame,a),"pending, missing or rejected artwork cannot expose the button");
+  select.invoke(frame,Sheet.TRACKS,Sheet.REAR);
+  check(sheet.getValue()==Sheet.TRACKS&&!(boolean)has.invoke(frame,a),"missing artwork cannot expose the button");
+  select.invoke(frame,Sheet.TRACKS,Sheet.COVER);
+  check(sheet.getValue()==Sheet.COVER,"front still opens without rear");
+  select.invoke(frame,Sheet.COVER,Sheet.REAR);
+  check(sheet.getValue()==Sheet.COVER,"no invisible left shortcut");
+  select.invoke(frame,Sheet.COVER,Sheet.TRACKS);
+  check(sheet.getValue()==Sheet.TRACKS,"single button still exits");
   controls.setValue(new JewelCaseRenderer.SheetControls(SheetInk.LIGHT,SheetInk.DARK,SheetInk.DARK,SheetInk.LIGHT));
   check((boolean)has.invoke(frame,next),"reuse the same album and disc across different track artists");
   check(!(boolean)has.invoke(frame,discTwo)&&!(boolean)has.invoke(frame,other),
       "a different album or disc directory cannot borrow the ready scan");
   check(!(boolean)has.invoke(frame,new Object[]{null}),"no current media cannot expose the action");
-  for(boolean startingCover:new boolean[]{false,true}){
-   cover.setValue(startingCover);
-   toggle.invoke(frame);
-   check(showing.getValue(),"first click shows the decoded rear artwork");
-   toggle.invoke(frame);
-   check(!showing.getValue()&&cover.getValue()==startingCover&&page.getValue()==2,
-       "second click restores the exact front cover or track page");
+  for(var first:new Sheet[]{Sheet.COVER,Sheet.REAR}){
+   select.invoke(frame,Sheet.TRACKS,first);
+   check(sheet.getValue()==first,"direct artwork entry");
+   select.invoke(frame,first,first.right());
+   check(sheet.getValue()==Sheet.TRACKS&&page.getValue()==2,"one click returns to original page");
+   select.invoke(frame,Sheet.TRACKS,first);
+   for(int i=0;i<5;i++){
+    var from=sheet.getValue();
+    select.invoke(frame,from,from.left());
+    check(sheet.getValue()==from.left()&&sheet.getValue()!=Sheet.TRACKS,"switch faces directly");
+    select.invoke(frame,from,Sheet.TRACKS);
+    check(sheet.getValue()==from.left(),"stale click ignored");
+   }
+   select.invoke(frame,sheet.getValue(),sheet.getValue().right());
+   check(sheet.getValue()==Sheet.TRACKS&&page.getValue()==2,"single exit after repeated swaps");
   }
-  toggle.invoke(frame);
+  select.invoke(frame,Sheet.TRACKS,Sheet.REAR);
   clear.invoke(frame);
-  check(controls.getValue()==null&&!showing.getValue()&&scope.get(frame)==null,
-      "invalidation hides the action and restores the underlying view");
-  System.out.println("PASS rear shortcut availability, same-disc reuse, changed-media isolation and exact return view");
+  check(controls.getValue()==null&&sheet.getValue()==Sheet.TRACKS&&scope.get(frame)==null,
+      "invalidation hides the action and restores the track page");
+  System.out.println("PASS artwork availability, isolation, one exit with page retention, stale action guard");
  }
  @SuppressWarnings("unchecked")
  private static void caseTransitionCover(Object frame)throws Exception{
@@ -214,6 +323,43 @@ public class ContinuousCoverTest {
       "a different song or no media cannot inherit the retained cover");
   motion.tick(time+1_000_000_000L);
   check(transition.invoke(frame,song)==null,"once open the regular source observations resume");
+  var orbit=field(type,"orbitFrameTime");
+  orbit.setLong(frame,time);
+  var observed=field(type,"observedSource");
+  observed.set(frame,painter);
+  var defer=type.getDeclaredMethod("deferCaseScan",String.class,DiscSettings.AlbumKey.class,long.class);
+  defer.setAccessible(true);
+  var ready=(MutableState<Boolean>)field(type,"ready").get(frame);
+  var album=((MutableState<?>)field(type,"observedAlbum").get(frame)).getValue();
+  var captured=(MutableState<Object>)field(type,"artwork").get(frame);
+  var oldCapture=captured.getValue();
+  var before=ready.getValue();
+  var secondary=field(type,"secondary");
+  var owner=field(type,"suppressionApplied");
+  var decoded=field(type,"observedReady");
+  boolean oldSecondary=secondary.getBoolean(frame),oldOwner=owner.getBoolean(frame),oldReady=decoded.getBoolean(frame);
+  secondary.setBoolean(frame,true);owner.setBoolean(frame,true);decoded.setBoolean(frame,true);
+  ready.setValue(true);captured.setValue(painter);
+  try{
+   for(int i=0;i<6;i++)check((boolean)defer.invoke(frame,song,album,time+100_000_000L*i),
+       "defer stable source walks while swinging");
+   check(!(boolean)defer.invoke(frame,song,album,time+650_000_000L),"a long interaction still refreshes");
+   check(!(boolean)defer.invoke(frame,"other.flac",album,time),"track changes are immediate");
+   captured.setValue(new HostCoverBridge.Decoded(new DiscImage()));
+   check(!(boolean)defer.invoke(frame,song,album,time),"fresh host artwork is immediate");
+   captured.setValue(painter);
+   orbit.setLong(frame,0);
+   check(!(boolean)defer.invoke(frame,song,album,time),"observer resumes at rest");
+   orbit.setLong(frame,time);
+  }finally{
+   secondary.setBoolean(frame,oldSecondary);owner.setBoolean(frame,oldOwner);decoded.setBoolean(frame,oldReady);
+   ready.setValue(before);captured.setValue(oldCapture);
+  }
+  check(transition.invoke(frame,song)==painter,"360 reuses the stable cover between independent observations");
+  check(transition.invoke(frame,"case/two.flac")==null,"viewer cannot hold back a track change");
+  observed.set(frame,new HostCoverBridge.Decoded(new DiscImage()));
+  check(transition.invoke(frame,song)==null,"an observed same-track replacement bypasses the viewer cache");
+  orbit.setLong(frame,0);
   motion.close(time+1_016_000_000L,()->{},true,true);
   check(transition.invoke(frame,song)==painter,"closing retains the painted artwork");
   field(type,"ownedCover").set(frame,null);
@@ -462,7 +608,7 @@ public class ContinuousCoverTest {
   var close=type.getDeclaredMethod("closeMotion",long.class,Runnable.class,boolean.class);close.setAccessible(true);
   var advance=type.getDeclaredMethod("advanceMotion",long.class);advance.setAccessible(true);
   long t=1_000_000_000L;
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
 
   long start=t+1_000_000_000L,end=start+650_000_000L;
   var toggles=new AtomicInteger();
@@ -511,7 +657,7 @@ public class ContinuousCoverTest {
   clear.invoke(frame);
   check(!prepare.getValue()&&adjustment.getValue().equals(CoverHandoff.ReturnAdjustment.ZERO),"native composition clears the adjustment");
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   field(type,"nativeLyrics").setBoolean(frame,false);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   end=start+180_000_000L;
@@ -528,7 +674,7 @@ public class ContinuousCoverTest {
   check(!retain.getValue()&&prepare.getValue(),"the native cover takes over immediately after the matching draw");
   clear.invoke(frame);
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   bounds.set(new Rect(160,240,600,680));
   advance.invoke(frame,end);
@@ -541,7 +687,7 @@ public class ContinuousCoverTest {
   check(!retain.getValue()&&prepare.getValue(),"timeout releases an unavailable native cover");
   clear.invoke(frame);
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   bounds.set(centered);
   advance.invoke(frame,end);
@@ -556,7 +702,7 @@ public class ContinuousCoverTest {
       "late correction completes within the extended time limit");
   clear.invoke(frame);
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   field(type,"observedSong").set(frame,"same-album/one.flac");
   var observe=type.getDeclaredMethod("observe",String.class,DiscSettings.AlbumKey.class);observe.setAccessible(true);
   var resolve=type.getDeclaredMethod("resolveCover",Object.class);resolve.setAccessible(true);
@@ -580,7 +726,7 @@ public class ContinuousCoverTest {
   clear.invoke(frame);
   System.out.println("PASS track change retains the native return slot across cover aspect changes");
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   end=start+180_000_000L;
   bounds.set(new Rect(234,227,534,687));
@@ -604,7 +750,7 @@ public class ContinuousCoverTest {
   originField.set(frame,originCtor.newInstance(viewport.getValue(),clickedCover,471L*471));
   bounds.set(new Rect(180,242,643,705));
   HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(newCover,root,463*463));
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,false);
   advance.invoke(frame,end);advance.invoke(frame,end+16_000_000L);
   advance.invoke(frame,end+56_000_000L);
@@ -626,7 +772,7 @@ public class ContinuousCoverTest {
   originField.set(frame,originCtor.newInstance(viewport.getValue(),temporaryOrigin,464L*464));
   field(type,"coverHandoff").set(frame,CoverHandoff.from(temporaryOrigin,650,1));
   bounds.set(settledPrimary);
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,true);
   end=start+650_000_000L;
   advance.invoke(frame,start+365_000_000L);
@@ -644,9 +790,55 @@ public class ContinuousCoverTest {
   // Drive the production Frame with late coordinates, a scaled painter, or no initial origin.
   motion.setStyle(DiscMotionStyle.JEWEL_CASE);
   var nativePage=field(type,"nativeLyrics");
+  // Compare both ways into the sheet. The playback bar has no measured origin.
+  // Delay only the test acknowledgement. Production clocks and handoff
+  // conditions stay untouched. A flat phase is a drawing obligation, not a blank.
+  for(int ackDelay:new int[]{0,80})for(boolean captured:new boolean[]{false,true})for(int hz:new int[]{30,60,100,120,144,165}){
+   nativePage.setBoolean(frame,true);
+   field(type,"coverHandoff").set(frame,captured?CoverHandoff.from(settledPrimary,650,1):null);
+   originField.set(frame,captured?originCtor.newInstance(viewport.getValue(),settledPrimary,464L*464):null);
+   bounds.set(settledPrimary);
+   HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(newCover,root,464*464));
+   motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
+   int before=toggles.get();
+   close.invoke(frame,start,(Runnable)toggles::incrementAndGet,true);
+   int scans=HostCoverBridge.imageScans,ticks=0;
+   var anchor=drawOriginBounds(frame);
+   long flatAt=-1,endAt=-1,ackAt=-1,releaseAt=-1;
+   for(long elapsed=0;elapsed<900_000_000L&&retain.getValue();elapsed+=Math.round(1_000_000_000d/hz)){
+    advance.invoke(frame,start+elapsed);
+    ticks++;
+    check(toggles.get()==before+1,"native page begins layout immediately, once");
+    if(elapsed<140_000_000L)check(HostCoverBridge.imageScans==scans,"no early full-size return scans");
+    if(motion.pose().scale()<1){
+     var correction=adjustment.getValue();
+     check(Math.abs(anchor.getWidth()+correction.sideDelta()-464)<.75f
+          &&Math.abs(anchor.getTop()+anchor.getBottom()+2*correction.y()-948)<1.5f
+          &&Math.abs(anchor.getLeft()+anchor.getRight()+2*correction.x()-820)<1.5f,
+          "correct the measured position and size before the first visible shrink");
+    }
+    if(flatAt<0&&motion.pose().exposed()==0f)flatAt=elapsed;
+    if(endAt<0&&motion.finished())endAt=elapsed;
+    if(!retain.getValue()){
+     check(ackAt>=0&&elapsed>ackAt,"release before final paint");
+     releaseAt=elapsed;
+    }else if(motion.finished()&&elapsed-endAt>=ackDelay*1_000_000L){
+     if(ackAt<0)ackAt=elapsed;
+     markReturnDraw(frame,adjustment.getValue(),true);
+    }
+   }
+   int scansUsed=HostCoverBridge.imageScans-scans;
+   check(!retain.getValue()&&motion.finished()&&scansUsed>0&&scansUsed<ticks,
+       "measured native handoff at every refresh rate");
+   check(flatAt>=0&&flatAt<endAt&&ackAt>=endAt&&releaseAt>ackAt,"invalid return order");
+   System.out.println("PASS case return captured="+captured+" hz="+hz+" scans="+scansUsed+" ticks="+ticks+
+       " delayedAckMs="+ackDelay+" flatUs="+flatAt/1000+" endUs="+endAt/1000+" ackUs="+ackAt/1000+
+       " releaseUs="+releaseAt/1000+" flatToReleaseUs="+(releaseAt-flatAt)/1000);
+   clear.invoke(frame);
+  }
   // The entering click measured a settled primary slot. The new native painter
   // may be unavailable until after the shrink starts.
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   originField.set(frame,originCtor.newInstance(viewport.getValue(),settledPrimary,464L*464));
   field(type,"coverHandoff").set(frame,CoverHandoff.from(settledPrimary,650,1));
   nativePage.setBoolean(frame,false);
@@ -675,7 +867,7 @@ public class ContinuousCoverTest {
   for(int scenario=0;scenario<4;scenario++){
    boolean knownOrigin=scenario<2;
    int settledAt=scenario%2==1?944:608;
-   motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+   motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
    originField.set(frame,knownOrigin?originCtor.newInstance(viewport.getValue(),temporaryOrigin,464L*464):null);
    field(type,"coverHandoff").set(frame,knownOrigin?CoverHandoff.from(temporaryOrigin,650,1):null);
    nativePage.setBoolean(frame,false);
@@ -755,7 +947,7 @@ public class ContinuousCoverTest {
   field(type,"coverHandoff").set(frame,null);
   for(boolean painterOnIcon:new boolean[]{false,true}){
    nativePage.setBoolean(frame,true);
-   motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+   motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
    HostCoverBridge.nodes=List.of(new HostCoverBridge.Image(empty,toolbarIcon,70*70));
    int before=toggles.get();
    close.invoke(frame,start,(Runnable)toggles::incrementAndGet,true);
@@ -784,7 +976,7 @@ public class ContinuousCoverTest {
   field(type,"nativeRoot").set(frame,root);field(type,"viewportRoot").set(frame,root);
   System.out.println("PASS missing-cover return aligns both direct and nested native placeholder sizes and rejects toolbar icons");
 
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000L);
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);
   HostCoverBridge.nodes=List.of();
   nativePage.setBoolean(frame,false);
   int before=toggles.get();

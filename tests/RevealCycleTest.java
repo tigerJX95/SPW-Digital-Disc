@@ -12,8 +12,8 @@ public class RevealCycleTest {
    check(motion.pose().exposed()==0,"cached final CD cannot leak into re-entry");
    // Stale previous pass must be cleared; wait for the next real draw handoff.
    motion.tick(now+2_000_000_000);check(motion.phase()==DiscTransition.Phase.WAITING,"missing handoff does not start clock");
-   now+=2_000_000_000;motion.ready(now);motion.tick(now+240_000_000);check(motion.pose().exposed()==0,"cover phase is preserved on reopen");
-   check(cycle.sample(true)==RevealCycle.Edge.NONE,"stable recomposition does not restart");motion.tick(now+940_000_000);check(motion.pose().exposed()==1,"each resumed scene receives complete eject");now+=1_000_000_000;
+   now+=2_000_000_000;motion.ready(now);motion.tick(now+DiscTransition.PRIMARY_COVER_NS);check(motion.pose().exposed()==0,"cover phase is preserved on reopen");
+   check(cycle.sample(true)==RevealCycle.Edge.NONE,"stable recomposition does not restart");motion.tick(now+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);check(motion.pose().exposed()==1,"each resumed scene receives complete eject");now+=1_000_000_000;
   }
   check(starts==100,"100 mini-player round trips all restart once");
   check(cycle.sample(false)==RevealCycle.Edge.HIDDEN,"interrupted exit hides scene");motion.reset();

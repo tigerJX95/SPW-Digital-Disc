@@ -76,10 +76,30 @@ public class HostDiagnosticsTest {
    if(missing.contains(PluginPermission.LIBRARY_READ))check(!FramingAlbumLibrary.canReadLibrary(),"library unavailable without permission");
   }finally{plugin.stop();}
   check(settingsManager.listeners.isEmpty()&&settingsManager.closes==1,"degraded stop frees settings");
+  var send=CdPageProbePlugin.class.getDeclaredMethod("report",String.class);
+  send.setAccessible(true);
+  String sample=new EntryTiming(0,26,true).summary(1);
+  check(sample.length()>512&&sample.length()<1024,"long timing fixture");
+  send.invoke(plugin,sample);
+  send.invoke(plugin,"ORDINARY "+"x".repeat(503)+"UNEXPECTED");
+  String suffix=" gapEdtUs=130 gapWakeToDrawUs=26000 gapTrayFrom=EDGE gapTrayTo=EDGE packaging=GATEFOLD pattern=MARBLE";
+  for(String prefix:new String[]{"ORBIT_SLOW ","ORBIT_OK ","ORBIT_INTERRUPTED ","ORBIT_FIRST_ENTER ",
+       "COVER_RETURN_HANDOFF ","ENTRY_TIMING ","ENTRY_FRAME ","ENTRY_TRACE "}){
+   String full=prefix+"z".repeat(1536-prefix.length()-suffix.length())+suffix;
+   send.invoke(plugin,full+"UNEXPECTED");
+  }
+  send.invoke(plugin,"CHECK\r\nA\u2028B\u2029C\u202eD");
   var writer=(ExecutorService)field(CdPageProbePlugin.class,"logWriter").get(plugin);
   writer.submit(()->{}).get(5,TimeUnit.SECONDS);
   String text=Files.readString(log);
+  check(text.contains(sample)&&text.contains("gapPendingUs=")&&text.contains("hostResumes="),"truncated entry summary");
+  check(text.lines().filter(line->line.endsWith(suffix)).count()>=8,"keep final diagnostic fields past 1024");
+  check(!text.contains("UNEXPECTED")&&text.contains("CHECK  A B C D"),"diagnostics are still bounded and single-line");
   check(text.contains("HOST_DETECTED plugin=candidate")&&text.contains(diagnostic),text);
+  var run=(String)field(CdPageProbePlugin.class,"pluginRun").get(plugin);
+  check(!run.equals("none")&&run.matches("[0-9a-z]{1,13}"),"bounded startup label");
+  check(text.lines().filter(line->line.contains("HOST_DETECTED ")&&line.endsWith(" pluginRun="+run)).count()==1,
+      "one start label across duplicate start calls");
   check(!text.contains("private hook message"),"host exception text should stay out of diagnostics");
  }
  public static void main(String[] args)throws Exception{

@@ -47,12 +47,14 @@ public class RotationSettingsTest {
       "oversized style controls can be reached in both directions");
  }
  public static void main(String[] args)throws Exception{
+  java.util.Locale.setDefault(java.util.Locale.Category.DISPLAY,java.util.Locale.SIMPLIFIED_CHINESE);
   Path file=Files.createTempDirectory("rotation-settings").resolve("config.json");
   var helper=DiscSettingsTest.helper(file);var manager=new DiscSettingsTest.Manager(file,helper);
   var values=new ArrayList<DiscSettings.Values>();
   try(var settings=new DiscSettings(manager,values::add)){
    check(!values.getLast().rotate(),"old profile rotation off");
-   check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,"old profile keeps classic motion");
+   check(values.getLast().packaging()==DiscSettings.Packaging.JEWEL,"fresh profile selects the transparent case");
+   check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,"fresh profile slides without opening a case");
    check(settings.appearance().equals(new DiscSettings.Appearance(DiscSettings.Style.CD,DiscSettings.VinylColor.BLUE)),"fresh profile defaults to CD with ocean blue available");
    helper.set(DiscSettings.ROTATE_KEY,true);manager.fire();DiscSettingsTest.flush();
    check(values.getLast().equals(new DiscSettings.Values(50,false,true,false)),"rotation independent of amount and front");
@@ -71,22 +73,28 @@ public class RotationSettingsTest {
    check(settings.saveAppearance(new DiscSettings.Appearance(DiscSettings.Style.BLACK_VINYL,DiscSettings.VinylColor.PINK)),"save style and remembered color");
    DiscSettingsTest.flush();
    check(values.getLast().vinylColor()==DiscSettings.VinylColor.BLACK,"classic vinyl always renders black");
+   helper.set(DiscSettings.PACKAGING_KEY,"GATEFOLD");manager.fire();DiscSettingsTest.flush();
+   check(values.getLast().packaging()==DiscSettings.Packaging.GATEFOLD&&values.getLast().motionStyle()==DiscMotionStyle.ROLLING,
+       "a packaging choice does not enable jewel case mode");
    check(helper.save(),"save using host storage");
   }
   try(var settings=new DiscSettings(new DiscSettingsTest.Manager(file,DiscSettingsTest.helper(file)),values::add)){
    check(settings.appearance().equals(new DiscSettings.Appearance(DiscSettings.Style.BLACK_VINYL,DiscSettings.VinylColor.PINK))
      &&values.getLast().motionSpeed()==DiscSpeed.FAST&&values.getLast().rotationSpeed()==DiscSpeed.SLOW
      &&values.getLast().motionStyle()==DiscMotionStyle.ROLLING,"restart restores appearance, style and both speeds");
+   check(values.getLast().packaging()==DiscSettings.Packaging.GATEFOLD,"packaging persisted");
   }
   Files.delete(file.resolveSibling(DiscSettings.APPEARANCE_CONFIG));
   var invalid=DiscSettingsTest.helper(file);
   invalid.set(DiscSettings.STYLE_KEY,"bad");
   invalid.set(DiscSettings.MOTION_STYLE_KEY,"FLIP");
+  invalid.set(DiscSettings.PACKAGING_KEY,"UNKNOWN");
   invalid.set(DiscSettings.VINYL_COLOR_KEY,"INVALID");
   var invalidManager=new DiscSettingsTest.Manager(file,invalid);
   try(var settings=new DiscSettings(invalidManager,values::add)){
    check(values.getLast().vinyl()&&values.getLast().vinylColor()==DiscSettings.VinylColor.BLACK,"invalid color preserves black vinyl fallback");
    check(values.getLast().motionStyle()==DiscMotionStyle.CLASSIC,"retired flip preference falls back to classic");
+   check(values.getLast().packaging()==DiscSettings.Packaging.JEWEL,"invalid package defaults to clear case");
    for(String retired:new String[]{"SPATIAL","CINEMATIC","PERSPECTIVE"}){
     invalid.set(DiscSettings.MOTION_STYLE_KEY,"ROLLING");invalidManager.fire();DiscSettingsTest.flush();
     check(values.getLast().motionStyle()==DiscMotionStyle.ROLLING,"valid rolling preference applies");

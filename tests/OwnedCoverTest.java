@@ -1,4 +1,5 @@
 package io.github.tigerjx95.spwcdprobe;
+import io.github.tigerjx95.spwcdprobe.JewelCaseRenderer.Sheet;
 import java.lang.reflect.*;
 import org.jetbrains.skia.Bitmap;
 import com.xuncorp.spw.workshop.api.*;
@@ -45,8 +46,8 @@ public class OwnedCoverTest {
  }
  @SuppressWarnings("unchecked")
  private static void checkSheetColors(Class<?> type,Object frame)throws Exception{
-  var cover=(androidx.compose.runtime.MutableState<Boolean>)field(type,"caseCover").get(frame);
-  var rear=(androidx.compose.runtime.MutableState<Boolean>)field(type,"caseRearShown").get(frame);
+  var sheet=(androidx.compose.runtime.MutableState<Sheet>)field(type,"caseSheet").get(frame);
+  var right=(androidx.compose.runtime.MutableState<Boolean>)field(type,"caseToggleHovered").get(frame);
   var hover=(androidx.compose.runtime.MutableState<Boolean>)field(type,"caseRearHovered").get(frame);
   var back=(androidx.compose.runtime.MutableState<JewelCaseRenderer.SheetControls>)field(type,"caseRearControls").get(frame);
   var controls=type.getDeclaredMethod("sheetControls",boolean.class,CoverWhiteBorders.Mode.class);
@@ -60,20 +61,24 @@ public class OwnedCoverTest {
    field(type,"ownedCover").set(frame,white);
    g.setColor(java.awt.Color.BLACK);g.fillRect(0,0,200,200);
    back.setValue(JewelCaseRenderer.SheetControls.sample(image));
-   hover.setValue(true);cover.setValue(true);
+   hover.setValue(true);sheet.setValue(Sheet.COVER);
    var front=(JewelCaseRenderer.SheetControls)controls.invoke(frame,true,off);
-   check(hint.invoke(frame,true).equals("显示背封")&&front.hint()==SheetInk.DARK
+   check(hint.invoke(frame,true).equals("显示封底")&&front.backHint()==SheetInk.DARK
        &&front.cover()==SheetInk.DARK&&front.back()==SheetInk.DARK,
        "white front cover: black back/track icons and hover label before opening the scan");
    check(front==controls.invoke(frame,true,off),"repeat frames reuse the front palette");
-   rear.setValue(true);
-   check(hint.invoke(frame,true).equals("返回封面")&&controls.invoke(frame,true,off)==back.getValue()
-       &&back.getValue().hint()==SheetInk.LIGHT,"dark rear overrides the white front");
-   rear.setValue(false);
+   hover.setValue(false);right.setValue(true);
+   check(hint.invoke(frame,true).equals("返回曲目")&&hint.invoke(frame,false).equals("返回曲目"),"same exit with or without a back");
+   sheet.setValue(Sheet.REAR);
+   check(hint.invoke(frame,true).equals("返回曲目"),"rear returns to tracks in one step");
+   right.setValue(false);hover.setValue(true);
+   check(hint.invoke(frame,true).equals("显示封面")&&controls.invoke(frame,true,off)==back.getValue()
+       &&back.getValue().backHint()==SheetInk.LIGHT,"dark rear overrides the white front");
+   sheet.setValue(Sheet.COVER);
    check(controls.invoke(frame,true,off)==front,"return immediately restores front contrast");
-   cover.setValue(false);
+   sheet.setValue(Sheet.TRACKS);
    check(controls.invoke(frame,true,off)==JewelCaseRenderer.SheetControls.BOOKLET,"booklet keeps its own palette");
-   cover.setValue(true);
+   sheet.setValue(Sheet.COVER);
    field(type,"ownedCover").set(frame,null);
    field(type,"pendingCover").set(frame,white);
    check(controls.invoke(frame,true,off)==front,"outgoing cover keeps its colors while waiting");
@@ -82,9 +87,9 @@ public class OwnedCoverTest {
    g.setColor(java.awt.Color.WHITE);g.fillRect(0,0,200,30);
    try(var split=DiscImage.fromPixels(DiscArtwork.pixels(image),200,200)){
     var crop=new CoverWhiteBorders.Bounds(50,50,100,100);
-    check(split.sheetControls(null,true).hint()==SheetInk.DARK
-        &&split.sheetControls(crop,true).hint()==SheetInk.LIGHT
-        &&split.sheetControls(null,true).hint()==SheetInk.DARK,
+    check(split.sheetControls(null,true).backHint()==SheetInk.DARK
+        &&split.sheetControls(crop,true).backHint()==SheetInk.LIGHT
+        &&split.sheetControls(null,true).backHint()==SheetInk.DARK,
         "front sampling follows crop and restoration");
    }
   }finally{g.dispose();field(type,"ownedCover").set(frame,null);field(type,"pendingCover").set(frame,null);}

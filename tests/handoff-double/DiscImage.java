@@ -1,6 +1,7 @@
 package io.github.tigerjx95.spwcdprobe;
 /** Native-pixel boundary double. Never packaged in the plugin. */
 final class DiscImage implements LocalDiscService.Pixels {
+ int coverBytes(){return 0;}
  static float lastOverlayOpacity;
  int closes;
  boolean failOnClose;

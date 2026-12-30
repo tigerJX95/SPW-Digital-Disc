@@ -26,7 +26,7 @@ public class ProductionLayoutRecoveryTest {
    sync.invoke(frame,false);ready.setValue(false); // content() clears it while hidden.
    sync.invoke(frame,true);check(!ready.getValue(),"resume begins with cleared readiness");
    refresh.invoke(frame);check(ready.getValue(),"live Canvas recovers without any new position callback");
-   motion.ready(now);motion.tick(now+940_000_000L);check(motion.pose().exposed()==1,"recovered scene finishes eject");
+   motion.ready(now);motion.tick(now+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);check(motion.pose().exposed()==1,"recovered scene finishes eject");
    now+=2_000_000_000L;
   }
   attached[0]=false;refresh.invoke(frame);check(!ready.getValue(),"detached Canvas cannot take over");

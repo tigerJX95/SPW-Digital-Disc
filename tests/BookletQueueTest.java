@@ -72,12 +72,20 @@ public class BookletQueueTest {
   Method state=Arrays.stream(type.getMethods()).filter(m->m.getParameterCount()==0&&m.getReturnType()==StateFlow.class).findFirst().orElseThrow();
   var flow=(StateFlow<?>)state.invoke(queue);
   var stateType=flow.getValue().getClass();
+  var view=new BookletQueue.QueueView(stateType);
+  var requested=BookletQueue.Playlist.of(List.of(item("a",1),item("b",2),item("c",3)));
+  var other=BookletQueue.Playlist.of(List.of(item("a",1),item("b",2),item("c",3)));
+  api.replace.invoke(queue,requested.items(),0,DONE);
+  check(view.matches(api.snapshot(queue),requested),"active queue recognized");
+  check(!view.matches(api.snapshot(queue),other),"equal IDs do not prove ownership");
   Method mode=Arrays.stream(stateType.getMethods()).filter(m->m.getParameterCount()==0&&m.getReturnType().isEnum()).findFirst().orElseThrow();
   var setMode=Arrays.stream(type.getMethods()).filter(m->Arrays.equals(m.getParameterTypes(),new Class<?>[]{mode.getReturnType(),Continuation.class})).findFirst().orElseThrow();
   var selected=Arrays.stream(stateType.getDeclaredFields()).filter(f->!Modifier.isStatic(f.getModifiers())).toList();
   for(var f:selected)f.setAccessible(true);
   for(String value:List.of("Circle","CircleEnd","Random","RepeatOne")){
+   api.replace.invoke(queue,requested.items(),1,DONE);
    setMode.invoke(queue,Enum.valueOf((Class)mode.getReturnType(),value),DONE);
+   check(view.matches(api.snapshot(queue),requested),"ownership survives index and mode change "+value);
    for(List<String> scope:List.of(List.of("A","B"),List.of("D","B","C","A"))){
     Object result=api.replace.invoke(queue,scope,scope.indexOf("B"),DONE);check(result!=IntrinsicsKt.getCOROUTINE_SUSPENDED(),"idle native model updates synchronously");
     Object actual=flow.getValue();check(((Enum<?>)mode.invoke(actual)).name().equals(value),"preserves "+value);

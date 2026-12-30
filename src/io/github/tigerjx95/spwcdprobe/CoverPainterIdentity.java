@@ -72,11 +72,7 @@ final class CoverPainterIdentity {
         }
     }
 
-    static void verify(ClassReader reader) {
-        if (!VERIFIED.contains(fingerprint(reader))) {
-            throw new IllegalStateException("Cover painter implementation fingerprint differs: " + reader.getClassName());
-        }
-    }
+    static boolean verified(ClassReader reader) { return VERIFIED.contains(fingerprint(reader)); }
 
     private CoverPainterIdentity() {}
 }

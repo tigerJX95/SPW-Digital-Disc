@@ -13,23 +13,28 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.regex.Pattern;
 
 final class JewelCaseBooklet {
- private static final Pattern DISC_NUMBER=Pattern.compile("[0-9]+$");
-
-
  record Key(String title,String artist,int year,Path folder,String unknownPath){}
  static Key key(MediaItem item){
   return new Key(clean(item.getAlbum()),clean(item.getAlbumArtist()),item.getYear(),albumRoot(item.getPath()),
       blank(item.getAlbum())?item.getPath():null);
+ }
+ // The host can replace an item in place after a tag edit. Ignore unrelated
+ // library flags, which do not change booklet content or playback identity.
+ static boolean samePrintedTrack(MediaItem a,MediaItem b){
+  return a==b||a!=null&&b!=null&&a.getYear()==b.getYear()&&a.getNumber()==b.getNumber()
+      &&a.getDuration()==b.getDuration()&&a.getReadable()==b.getReadable()
+      &&Objects.equals(a.getId(),b.getId())&&Objects.equals(a.getTitle(),b.getTitle())
+      &&Objects.equals(a.getAlbum(),b.getAlbum())&&Objects.equals(a.getArtist(),b.getArtist())
+      &&Objects.equals(a.getAlbumArtist(),b.getAlbumArtist());
  }
  record Row(MediaItem item,int disc,int track,long frame,String segmentTitle,long duration){
   Row(MediaItem item,int disc,int track){this(item,disc,track,-1,null,Math.max(0,item.getDuration()));}
   static Row from(MediaItem item){
    // SPW packs disc and track as disc * 1000 + track. Older entries can hold a plain track.
    int number=Math.max(0,item.getNumber());
-   int disc=number>=1000?number/1000:discNumber(item.getPath());
+   int disc=NumberedDiscArtwork.resolve(item.getPath(),number).disc();
    return new Row(item,disc,number%1000);
   }
   String number(){return track<10?"0"+track:Integer.toString(track);}
@@ -68,11 +73,13 @@ final class JewelCaseBooklet {
   return CompletableFuture.completedFuture(group(current,List.of(),false));
  }
  static Album group(MediaItem current,List<MediaItem> library,boolean complete){
-  Path sourceRoot=albumRoot(current.getPath());
+  Key target=key(current);
+  String sourceArtist=clean(artist(current));
   var unique=new LinkedHashMap<String,Row>();
-  for(MediaItem track:library){
+  // One normalized key for the selected album, even in a large library.
+  if(!target.title().isEmpty())for(MediaItem track:library){
    if(track==null||blank(track.getPath())||!track.getReadable()
-       ||blank(current.getAlbum())||!sameAlbum(current,sourceRoot,track))continue;
+       ||!sameAlbum(target,sourceArtist,track))continue;
    unique.putIfAbsent(track.getPath(),Row.from(track));
   }
   unique.put(current.getPath(),Row.from(current));
@@ -101,28 +108,34 @@ final class JewelCaseBooklet {
   return blank(item.getTitle())?"曲目":item.getTitle();
  }
 
- private static boolean sameAlbum(MediaItem current,Path root,MediaItem candidate){
-  if(!clean(current.getAlbum()).equals(clean(candidate.getAlbum())))return false;
-  if(current.getYear()>0&&candidate.getYear()>0&&current.getYear()!=candidate.getYear())return false;
+ private static boolean sameAlbum(Key target,String sourceArtist,MediaItem candidate){
+  if(target.year()>0&&candidate.getYear()>0&&target.year()!=candidate.getYear())return false;
+  if(!target.title().equals(clean(candidate.getAlbum())))return false;
+  Path root=target.folder();
   Path other=albumRoot(candidate.getPath());
   if(root!=null||other!=null){
    if(!Objects.equals(root,other))return false;
-   if(blank(current.getAlbumArtist())||blank(candidate.getAlbumArtist()))return true;
+   if(target.artist().isEmpty()||blank(candidate.getAlbumArtist()))return true;
   }
-  return !blank(artist(current))&&clean(artist(current)).equals(clean(artist(candidate)));
+  return !sourceArtist.isEmpty()&&sourceArtist.equals(clean(artist(candidate)));
  }
- private static Path albumRoot(String path){
+ static Path albumRoot(String path){
   Path file=AlbumArtworkDirectory.audioPath(path);
   if(file==null||file.getParent()==null)return null;
   Path parent=file.getParent();
   return FramingAlbumLibrary.isDiscFolder(parent)&&parent.getParent()!=null?parent.getParent():parent;
  }
- private static int discNumber(String path){
-  Path file=AlbumArtworkDirectory.audioPath(path);
-  if(file==null||file.getParent()==null||!FramingAlbumLibrary.isDiscFolder(file.getParent()))return 1;
-  var number=DISC_NUMBER.matcher(file.getParent().getFileName().toString());
-  try{return number.find()?Integer.parseInt(number.group()):1;}
-  catch(NumberFormatException ignored){return 1;}
+ // Missing tags are only tolerable for two known members of the same
+ // currently open booklet. Never make Key.equals() itself fuzzy.
+ static boolean sameOpenAlbum(Key from,Key to,String fromId,String toId,Album booklet){
+  if(from==null||to==null||from.folder()==null||from.title().isBlank())return false;
+  if(from.equals(to))return true;
+  if(booklet==null||!booklet.complete()||booklet.albumQueue()==null||blank(fromId)||blank(toId)
+      ||!from.folder().equals(to.folder())||!from.title().equals(to.title())
+      ||from.year()>0&&to.year()>0&&from.year()!=to.year()
+      ||!from.artist().isBlank()&&!to.artist().isBlank()&&!from.artist().equals(to.artist()))return false;
+  var ids=booklet.albumQueue().index();
+  return ids.containsKey(fromId)&&ids.containsKey(toId);
  }
  static boolean playable(Row row,MediaItem current){
   return row.matches(current)||(!blank(row.item().getId())&&AlbumArtworkDirectory.audioPath(row.item().getPath())!=null);

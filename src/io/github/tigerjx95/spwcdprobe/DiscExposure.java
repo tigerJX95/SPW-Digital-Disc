@@ -3,11 +3,12 @@ package io.github.tigerjx95.spwcdprobe;
 final class DiscExposure {
  static final int DEFAULT=50;
  static final String KEY="disc_exposure";
- static int percent(Object value){
+ static int percent(Object value){return percent(value,DEFAULT);}
+ static int percent(Object value,int fallback){
   double number;
-  try{number=value instanceof Number n?n.doubleValue():value instanceof String s?Double.parseDouble(s.trim()):DEFAULT;}
-  catch(NumberFormatException ignored){return DEFAULT;}
-  if(!Double.isFinite(number))return DEFAULT;
+  try{number=value instanceof Number n?n.doubleValue():value instanceof String s?Double.parseDouble(s.trim()):fallback;}
+  catch(NumberFormatException ignored){return fallback;}
+  if(!Double.isFinite(number))return fallback;
   return (int)Math.round(Math.max(0,Math.min(100,number)));
  }
  static float fraction(int percent){return Math.max(0,Math.min(100,percent))/100f;}

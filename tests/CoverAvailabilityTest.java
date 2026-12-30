@@ -20,6 +20,15 @@ public class CoverAvailabilityTest {
   var refreshed=s.begin("A","A",t);s.complete(refreshed,"A",true);
   check(s.missing("A"),"bootstrap can publish missing");
   s.reset();s.complete(refreshed,"A",true);check(!s.missing("A"),"stop rejects late task");
+  s.observe("pressed",t);
+  check(!s.refreshNeeded("pressed",t+239_999_999L,true),"no early duplicate read");
+  check(s.refreshNeeded("pressed",t+240_000_000L,true),"earlier bootstrap for missing publication");
+  check(!s.refreshNeeded("pressed",t+1_000_000_000L,false)&&!s.missing("pressed"),"one shot across policy changes");
+  var slow=s.begin("slow","slow",t);
+  check(!s.refreshNeeded("slow",t+5_000_000_000L,true),"no refresh of an in-flight host read");
+  s.complete(slow,"slow",false);
+  check(!s.refreshNeeded("slow",t+9_000_000_000L,true)&&s.available("slow"),"a published cover stays current");
+  s.reset();
   var status=new HostCoverStatus(s,()->null);
   var pathField=HostCoverStatus.class.getDeclaredField("path");
   pathField.setAccessible(true);

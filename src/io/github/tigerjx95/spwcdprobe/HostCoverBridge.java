@@ -1,4 +1,5 @@
 package io.github.tigerjx95.spwcdprobe;
+import androidx.compose.ui.graphics.layer.GraphicsLayer;
 import androidx.compose.ui.layout.LayoutCoordinates;
 import androidx.compose.ui.node.LayoutNode;
 import androidx.compose.ui.node.NodeCoordinator;
@@ -34,19 +35,55 @@ final class HostCoverBridge {
         return null;
     }
 
-    static boolean imageReady(Object painter) { return readyShader(painter) != null; }
+    private static final ClassValue<Optional<java.lang.reflect.Field>> LAYER = new ClassValue<>() {
+        @Override protected Optional<java.lang.reflect.Field> computeValue(Class<?> type) {
+            if (!type.getName().equals(HostCompatibility.current().layerPainter())) return Optional.empty();
+            java.lang.reflect.Field result = null;
+            for (var field : type.getDeclaredFields()) {
+                if (field.getType() != GraphicsLayer.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                if (result != null || !field.trySetAccessible()) return Optional.empty();
+                result = field;
+            }
+            return Optional.ofNullable(result);
+        }
+    };
+
+    private static GraphicsLayer readyLayer(Object painter) {
+        if (painter == null || !painter.getClass().getName().equals(HostCompatibility.current().layerPainter())) return null;
+        var field = LAYER.get(painter.getClass()).orElse(null);
+        if (field == null) return null;
+        try {
+            var layer = (GraphicsLayer) field.get(painter);
+            return layer != null && PlaybackCoverLayer.recordedCoverReady(layer) ? layer : null;
+        } catch (IllegalAccessException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    static boolean imageReady(Object painter) { return readyShader(painter) != null || readyLayer(painter) != null; }
 
     record Image(Object painter, LayoutCoordinates coordinates, long area) {}
 
     static DiscImage capture(Object painter) throws Exception {
+        return capture(painter, null, null).image();
+    }
+    static CoverSnapshots.Capture capture(Object painter, CoverSnapshots cache, String song) throws Exception {
         var shader = readyShader(painter);
-        if (shader == null) throw new IllegalStateException("No decoded host cover");
+        var layer = shader == null ? readyLayer(painter) : null;
+        if (shader == null && layer == null) throw new IllegalStateException("No decoded host cover");
         long size = (Long) PainterDrawBinding.INTRINSIC_SIZE.invoke(painter);
         float width = RootRenderer.x(size), height = RootRenderer.y(size);
         if (!Float.isFinite(width) || !Float.isFinite(height) || width <= 0 || height <= 0) {
             throw new IllegalStateException("Invalid host cover size");
         }
-        return DiscImage.capture(shader, width, height);
+        if (layer != null) {
+            // rememberGraphicsLayer can reuse the same layer for a new bitmap.
+            // The outer painter is the identity shared by the live node and the draw hook.
+            return cache == null ? new CoverSnapshots.Capture(DiscImage.captureLayer(layer, width, height), false, width, height)
+                    : cache.captureLayer(song, painter, layer, width, height);
+        }
+        return cache == null ? new CoverSnapshots.Capture(DiscImage.capture(shader, width, height), false, width, height)
+                : cache.capture(song, shader, width, height);
     }
     static List<Image> images(LayoutCoordinates root){
         List<Image> images=new ArrayList<>();

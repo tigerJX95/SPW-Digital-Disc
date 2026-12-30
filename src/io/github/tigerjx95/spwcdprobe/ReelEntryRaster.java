@@ -93,7 +93,7 @@ final class ReelEntryRaster implements AutoCloseable {
    var scope=new CanvasDrawScope();
    var params=scope.getDrawParams();
    params.setCanvas(SkiaBackedCanvas_skikoKt.asComposeCanvas(surface.getCanvas()));
-   params.getClass().getMethod("setSize-uvyYCjk",long.class).invoke(params,RootRenderer.pack(SIZE,SIZE));
+   ComposeHostBindings.setRasterSize(params,RootRenderer.pack(SIZE,SIZE));
    RootRenderer.bakeSolidReel(scope,scope,SIZE*.5f,ComposeHostBindings::path,color);
    image=surface.makeImageSnapshot();
   }

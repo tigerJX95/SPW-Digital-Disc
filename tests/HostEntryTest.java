@@ -35,7 +35,7 @@ public class HostEntryTest {
   Class<?> resolverClass=Class.forName("com.xuncorp.voxzen.workshop.hooks.Ԫ");Object resolver=resolverClass.getField("\u037f").get(null);
   var ui=resolverClass.getMethod("\u037f",String.class,String.class,String.class,List.class);
   var normal=resolverClass.getMethod("\u037f",String.class,String.class,List.class);
-  System.out.println("PASS "+ui.invoke(resolver,HostCompatibility.current().owner(),"\u037f",HostCompatibility.current().caller(),List.of("kotlin.jvm.functions.Function0","boolean","boolean","boolean","androidx.compose.ui.Modifier")));
+  System.out.println("PASS "+ui.invoke(resolver,HostCompatibility.current().owner(),new HostBindings(HostCompatibility.current(),HostEntryTest.class.getClassLoader()).cover.getName(),HostCompatibility.current().caller(),List.of("kotlin.jvm.functions.Function0","boolean","boolean","boolean","androidx.compose.ui.Modifier")));
   var draw=PainterDrawBinding.METHOD;
   if(!PainterDrawBinding.INTRINSIC_SIZE.getName().equals("getIntrinsicSize-NH-jbRc"))
    throw new AssertionError("intrinsic binding must match the actual host size method");
@@ -52,6 +52,8 @@ public class HostEntryTest {
   if(((Optional<?>)cache.get(painterElement)).isEmpty()||((Optional<?>)cache.get(FakePainterElement.class)).isPresent())
    throw new AssertionError("only the actual Compose PainterElement supplies artwork");
   System.out.println("PASS "+normal.invoke(resolver,draw.getDeclaringClass().getName(),draw.getName(),PainterDrawBinding.PARAMETERS));
+  var task=HostCompatibility.current().artwork().task().name();
+  System.out.println("PASS "+normal.invoke(resolver,task,"invokeSuspend",List.of("java.lang.Object")));
   var method=BoxKt.class.getMethod("Box",Modifier.class,Alignment.class,boolean.class,Function3.class,Composer.class,int.class,int.class);
   if(method==null)throw new AssertionError();
   if(!"library-read".equals(com.xuncorp.spw.workshop.api.PluginPermission.LIBRARY_READ.getId()))throw new AssertionError("permission ID differs");

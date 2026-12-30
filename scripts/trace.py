@@ -34,7 +34,7 @@ def parse(data):
   methods.append({'method':utf(method),'descriptor':utf(desc),'calls':calls})
  return name,methods,any(x[0]=='utf' and any(w in x[1] for w in target_words) for x in cp if x)
 def scan(b,cp,cls,utf):
- out=[];pos=0;length=len(b)
+ out=[];pos=0;length=len(b);previous=None
  wide2={0x10:2,0x12:2,0x15:2,0x16:2,0x17:2,0x18:2,0x19:2,0x36:2,0x37:2,0x38:2,0x39:2,0x3a:2,0xa9:2,0xbc:2}
  wide3=set([0x11,0x13,0x14,0x84,0x99,0x9a,0x9b,0x9c,0x9d,0x9e,0x9f,0xa0,0xa1,0xa2,0xa3,0xa4,0xa5,0xa6,0xa7,0xa8,0xc6,0xc7])|set(range(0xb2,0xb9))|{0xbb,0xbd,0xc0,0xc1}
  while pos<length:
@@ -42,7 +42,7 @@ def scan(b,cp,cls,utf):
   if op in (0xb6,0xb7,0xb8,0xb9,0xba):
    idx=int.from_bytes(b[pos+1:pos+3],'big'); c=cp[idx]
    if c and c[0] in (10,11):
-    n=cp[c[2]];out.append({'offset':pos,'opcode':hex(op),'owner':cls(c[1]),'method':utf(n[1]),'descriptor':utf(n[2])})
+    n=cp[c[2]];out.append({'offset':pos,'previous_opcode':previous,'opcode':hex(op),'owner':cls(c[1]),'method':utf(n[1]),'descriptor':utf(n[2])})
   if op==0xaa:
    k=(pos+4)&~3;lo=int.from_bytes(b[k+4:k+8],'big',signed=True);hi=int.from_bytes(b[k+8:k+12],'big',signed=True);step=k+12+4*(hi-lo+1)-pos
   elif op==0xab:
@@ -51,6 +51,7 @@ def scan(b,cp,cls,utf):
   elif op in (0xb9,0xba,0xc8,0xc9):step=5
   elif op==0xc5:step=4
   else:step=wide2.get(op,3 if op in wide3 else 1)
+  previous=op
   pos+=step
  return out
 def main():

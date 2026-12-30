@@ -19,6 +19,8 @@ import kotlin.ResultKt;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 import kotlin.coroutines.intrinsics.IntrinsicsKt;
+import kotlinx.coroutines.flow.StateFlow;
+import kotlinx.coroutines.flow.StateFlowKt;
 
 public class BookletScopeTest {
  private static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
@@ -26,12 +28,20 @@ public class BookletScopeTest {
   var field=type.getDeclaredField(name);field.setAccessible(true);return field;
  }
 
+ public enum Mode { NORMAL }
+ public record Wrapped(int id,Object item){}
+ public record Snapshot(Mode mode,List<Wrapped> ordered,int current,List<Wrapped> shuffled,int index,boolean ready){}
  public static class QueueModel {
   List<PiscesMediaItem> items;
   int writes;
   boolean suspend;
   List<PiscesMediaItem> applying;
   Continuation<Object> suspended;
+  public StateFlow<Snapshot> snapshot(){
+   var entries=new ArrayList<Wrapped>();
+   for(var item:items)entries.add(new Wrapped(entries.size(),item));
+   return StateFlowKt.MutableStateFlow(new Snapshot(Mode.NORMAL,entries,0,List.of(),-1,true));
+  }
 
   public Object replace(List<PiscesMediaItem> list,int anchor,Continuation<Object> continuation){
    check(anchor>=0&&anchor<list.size(),"native write receives a valid current-track anchor");
@@ -169,6 +179,34 @@ public class BookletScopeTest {
    onEdt(()->{
     check(model.items.equals(global.items())&&model.writes==5,"late activation after close is restored");
     check(cues.equals(List.of("enter","leave")),"abandoned activation never acquires CUE ownership");
+    // Same anchor, different queue. A page close must not undo a newer choice.
+    var selection=BookletQueue.Playlist.of(List.of(first,outside)).items();
+    queue.enter("box",book,first,0);
+    model.items=selection;
+    queue.sync("box",first,0);
+    queue.leave("box",first,0);
+    check(model.items==selection&&model.writes==6,"new playlist survives close with same current song");
+    queue.enter("box",book,first,0);
+    sample.set(new CurrentPlayback.Sample(second,true));
+    queue.leave("box",second,0);
+    check(model.items==global.items()&&model.writes==8,"skip within the owned queue still restores the library");
+    sample.set(new CurrentPlayback.Sample(first,true));
+    model.suspend=true;
+    queue.enter("box",book,first,0);
+    model.finish(true);
+    // Selection made after the queue settles but before the queued callback.
+    model.items=selection;
+    return null;
+   });
+   onEdt(()->{
+    queue.enter("box",book,first,0);
+    queue.leave("box",first,0);
+    check(model.writes==9&&model.items.size()==2&&model.items!=book.albumQueue().items(),
+        "a late callback and passive refresh do not re-enter after another selection");
+    check(cues.equals(List.of("enter","leave","enter","leave","enter","leave")),"no late CUE ownership");
+    UIManager.put(BookletCue.KEY,null);
+    queue.enter("box",book,first,0);
+    check(model.writes==9,"an old CUE result cannot edit the queue after the provider was disabled");
     return null;
    });
   }finally{UIManager.put(BookletCue.KEY,previous);}

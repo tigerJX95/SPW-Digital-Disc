@@ -171,7 +171,7 @@ public final class CoverFramingDialog implements AutoCloseable {
   private final Function<FramingAlbumLibrary.Entry,CompletionStage<BufferedImage>> loadCover;
   private final CoverFraming original=settings.displayedFraming();
   private final Map<AlbumKey,AlbumFraming> drafts=new LinkedHashMap<>();
-  private final LinkedHashMap<AlbumKey,VinylLabelEditor.Sample> covers=new LinkedHashMap<>(12,.75f,true);
+  private final LinkedHashMap<FramingAlbumLibrary.PreviewKey,VinylLabelEditor.Sample> covers=new LinkedHashMap<>(12,.75f,true);
   private final ActionButton chooseAlbum=new ActionButton("选择专辑",false);
   private FramingAlbumPicker picker;
   private JDialog pickerWindow;
@@ -208,7 +208,7 @@ public final class CoverFramingDialog implements AutoCloseable {
     selectedEntry=entry;
     selectedAlbum=entry.key();
     var preview=artworkSample(entry,image);
-    cache(selectedAlbum,preview);
+    cache(entry,preview);
     rebuild(original.mode(),0,null,preview);
     return;
    }
@@ -226,7 +226,7 @@ public final class CoverFramingDialog implements AutoCloseable {
   FramingAlbumPicker albumPicker(){
    if(picker==null){
     picker=new FramingAlbumPicker(selectedEntry,this::editAlbum);
-    var preview=covers.get(selectedAlbum);
+    var preview=selectedEntry==null?null:covers.get(selectedEntry.previewKey());
     if(preview!=null)picker.setThumbnail(selectedEntry,preview.image());
    }
    return picker;
@@ -237,17 +237,24 @@ public final class CoverFramingDialog implements AutoCloseable {
    return saved==null?settings.displayedAppearance():saved;
   }
 
-  private VinylLabelEditor.Sample sample(AlbumKey album){
-   if(album==null)return null;
-   var cached=covers.get(album);
+  private VinylLabelEditor.Sample sample(FramingAlbumLibrary.Entry entry){
+   var album=entry.key();
+   var cached=covers.get(entry.previewKey());
    if(cached!=null)return cached;
+   // The current cover provider knows only the display tags. Verify the edition
+   // on either side of the read, including when a pending load changes songs.
+   if(!entry.sameSource(readPlayingEntry()))return null;
    var result=sampleFor.apply(album,appearance(album).color());
-   if(result!=null)cache(album,result);
+   if(result!=null&&!entry.sameSource(readPlayingEntry()))return null;
+   if(result!=null){
+    if(appearance(album).usePattern()||appearance(album).followCover()||appearance(album).picked()!=null)result=labelSample(album,result.image());
+    cache(entry,result);
+   }
    return result;
   }
 
-  private void cache(AlbumKey album,VinylLabelEditor.Sample value){
-   covers.put(album,value);
+  private void cache(FramingAlbumLibrary.Entry entry,VinylLabelEditor.Sample value){
+   covers.put(entry.previewKey(),value);
    if(covers.size()>12)covers.pollFirstEntry();
   }
 
@@ -351,7 +358,7 @@ public final class CoverFramingDialog implements AutoCloseable {
    if(saving||closed)return;
    entry=picker.coverEntry(entry);
    if(pendingCover!=null&&pendingCover.entry().equals(entry))return;
-   boolean sameAlbum=Objects.equals(selectedAlbum,entry.key());
+   boolean sameAlbum=entry.sameSource(selectedEntry);
    if(sameAlbum&&hasCover){
     cancelCoverRequest();
     selectedEntry=entry;
@@ -372,7 +379,7 @@ public final class CoverFramingDialog implements AutoCloseable {
    }
    if(pendingCover!=null&&!pendingCover.openFraming()&&pendingCover.entry().equals(picker==null?entry:picker.coverEntry(entry)))return;
    previews.clear();
-   covers.remove(entry.key());
+   covers.remove(entry.previewKey());
    selectAlbum(entry,false,entry);
   }
 
@@ -384,10 +391,10 @@ public final class CoverFramingDialog implements AutoCloseable {
    if(saving||closed)return;
    opening=false;
    cancelCoverRequest();
-   boolean current=playing!=null&&entry.key().equals(playing.key());
+   boolean current=entry.sameSource(playing);
    var first=current?playing.withAlternatives(entry):entry;
    var request=new CoverRequest(picker==null?first:picker.coverEntry(first),openFraming);
-   var ready=sample(entry.key());
+   var ready=sample(entry);
    if(ready!=null){showAlbum(request,ready);return;}
 
    // Keep the preview and its edit target together while the next cover is loading.
@@ -411,23 +418,29 @@ public final class CoverFramingDialog implements AutoCloseable {
     if(!retry.isRunning())showAlbum(request,null);
     return;
    }
-   var album=request.entry().key();
    var preview=artworkSample(request.entry(),image);
-   cache(album,preview);
+   cache(request.entry(),preview);
    showAlbum(request,preview);
   }
 
   private VinylLabelEditor.Sample artworkSample(FramingAlbumLibrary.Entry entry,BufferedImage image){
-   var album=entry.key();
-   var color=appearance(album).color().resolve(album.album(),album.artist(),album.artist(),album.year(),album.path(),DiscSettings.VINYL_COLOR_SALT);
-   return new VinylLabelEditor.Sample(image,color.shade(65));
+   return labelSample(entry.key(),image);
+  }
+
+  private VinylLabelEditor.Sample labelSample(AlbumKey album,BufferedImage image){
+   var setting=appearance(album);
+   VinylDye dye=setting.followCover()?VinylDye.fromCover(
+       VinylPattern.inspect(image.getWidth(),image.getHeight(),image::getRGB),album.colorHash()):
+       setting.picked()!=null?setting.picked():setting.color().resolve(album.album(),album.artist(),album.artist(),album.year(),album.path(),VINYL_COLOR_SALT);
+   int tint=setting.usePattern()?VinylPattern.select(album.colorHash(),VINYL_COLOR_SALT,dye.rgb(),dye.shade(85),setting.fixedPattern()).label():dye.shade(65);
+   return new VinylLabelEditor.Sample(image,tint);
   }
 
   private void retryCurrent(){
    if(saving)return;
    var request=pendingCover;
    if(request==null||closed||saving||!isDisplayable()){retry.stop();return;}
-   var ready=sample(request.entry().key());
+   var ready=sample(request.entry());
    if(ready!=null)showAlbum(request,ready);
    else if(++attempts>=12){
     retry.stop();

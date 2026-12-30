@@ -171,6 +171,7 @@ public final class DiscOrderDialog implements AutoCloseable {
   hint.setBorder(BorderFactory.createEmptyBorder(0,0,0,4));
   hint.add(label("拖动以重新排序",16,Font.BOLD,TEXT),BorderLayout.CENTER);
   hint.add(reset,BorderLayout.EAST);
+  heading.add(label("多碟优先匹配同号图片，如 cd1.png 或 disc1.jpg",14,Font.PLAIN,MUTED),BorderLayout.CENTER);
   heading.add(hint,BorderLayout.SOUTH);
 
   var actions=new JPanel(new GridLayout(1,2,14,0));

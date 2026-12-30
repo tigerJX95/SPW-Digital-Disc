@@ -23,6 +23,11 @@ final class HostBindings {
    cover=uniqueStatic(Class.forName(targets.owner(),false,loader),void.class,
     Function0.class,boolean.class,boolean.class,boolean.class,Modifier.class,Composer.class,int.class,int.class);
    local=uniqueStatic(Class.forName(targets.local(),false,loader),ProvidableCompositionLocal.class);
+   if(local.getGenericReturnType() instanceof java.lang.reflect.ParameterizedType typed){
+    var args=typed.getActualTypeArguments();
+    if(args.length!=1 || args[0]!=Class.forName("com.xuncorp.voxzen.ui.component.PlayerSheetState",false,loader))
+     throw new IllegalStateException("Unexpected LocalPlayerSheetState type");
+   }
    HostClassDiscovery.verifyCall(loader,caller,cover);
    SheetStateBinding.current();
   }catch(ReflectiveOperationException | java.io.IOException e){

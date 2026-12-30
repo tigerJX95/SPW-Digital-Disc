@@ -5,21 +5,10 @@
       "config": "config.json",
       "preferences": [
         {
-          "type": "list",
-          "key": "disc_motion_style",
-          "title": "动画样式",
-          "summary": "选择二级展示页的出碟与收回效果。返回后重新打开二级展示页生效。",
-          "entries": [
-            "经典平移",
-            "滚动出碟",
-            "唱片盒"
-          ],
-          "entry_values": [
-            "CLASSIC",
-            "ROLLING",
-            "JEWEL_CASE"
-          ],
-          "default_value": "CLASSIC"
+          "type": "button",
+          "title": "出碟动画与包装",
+          "summary": "默认使用经典平移，也可选择滚动出碟或唱片盒。首次选择唱片盒时默认使用透明盒，可改为双折纸盒。",
+          "on_click": "io.github.tigerjx95.spwcdprobe.CaseOptionsDialog.open"
         },
         {
           "type": "seekbar",

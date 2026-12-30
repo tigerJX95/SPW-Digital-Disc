@@ -9,6 +9,12 @@ public class ProductionResumeTest {
  static Object field(Object value,String name)throws Exception{var f=value.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(value);}
  @SuppressWarnings("unchecked") public static void main(String[] args)throws Exception{
   var plugin=new CdPageProbePlugin(new PluginContext("test","0.4.10.2",".","1.19.0",Channel.MS));
+  // The cover lead and the 700 ms eject below are specific to the slide.
+  var settings=(MutableState<DiscSettings.Values>)field(plugin,"displaySettings");
+  var d=settings.getValue();
+  settings.setValue(new DiscSettings.Values(d.amount(),d.front(),d.rotate(),d.appearance(),d.motionSpeed(),
+      d.rotationSpeed(),d.localNames(),d.trimCover(),d.albumStyles(),d.albumFramings(),
+      DiscMotionStyle.CLASSIC,d.packaging()));
   var type=Class.forName(CdPageProbePlugin.class.getName()+"$Frame");var ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);Object frame=ctor.newInstance(plugin);
   var sync=type.getDeclaredMethod("syncVisibility",boolean.class);sync.setAccessible(true);
   var pass=(MutableState<Object>)field(frame,"passPainter");var ready=(MutableState<Boolean>)field(frame,"ready");var pending=(MutableState<Boolean>)field(frame,"trackPending");
@@ -35,7 +41,7 @@ public class ProductionResumeTest {
   motion.setSpeed(DiscSpeed.STANDARD);
   AtomicInteger navigation=new AtomicInteger();long now=1_000_000_000L;
   for(int i=0;i<100;i++){
-   sync.invoke(frame,true);motion.ready(now);motion.tick(now+940_000_000L);pass.setValue(new Object());ready.setValue(true);pending.setValue(true);retained.setValue(true);
+   sync.invoke(frame,true);motion.ready(now);motion.tick(now+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);pass.setValue(new Object());ready.setValue(true);pending.setValue(true);retained.setValue(true);
    motion.close(now+1_000_000_000L,navigation::incrementAndGet);
    sync.invoke(frame,false);check(pass.getValue()==null&&!pending.getValue()&&!retained.getValue(),"collapse clears old painter and pending requests");
    check(ready.getValue(),"reused layout readiness retained; no dependence on a fresh position callback");

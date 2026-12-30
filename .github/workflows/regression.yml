@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 运行核心回归测试
+      - name: 检查核心功能
         shell: bash
         run: |
           export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 is missing from the runner}"

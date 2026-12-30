@@ -7,17 +7,20 @@ import java.util.function.Supplier;
 import net.bytebuddy.jar.asm.*;
 /** Observes the host's final artwork publication, after its current-track check. */
 final class HostCoverStatus {
- static final String TASK="com.xuncorp.voxzen.service.PlaybackService$updateImageBitmap$2";
+ private final String taskName;
  private final Map<Object,CoverAvailability.Ticket> tickets=Collections.synchronizedMap(new WeakHashMap<>());
  private final CoverAvailability state;
  private final Supplier<String> current;
- private final Field media,owner,label,bitmap,service;
+ private final Field media,owner,label,bitmap,service,tierChange;
  private final Method path,refresh;
  HostCoverStatus(CoverAvailability state,Supplier<String> current)throws Exception{
   this.state=state;this.current=current;
   ClassLoader loader=getClass().getClassLoader();
-  HostCompatibility.current().verifyArtwork(loader);
-  Class<?> task=Class.forName(TASK,false,loader);
+  var profile=HostCompatibility.current();
+  profile.verifyArtwork(loader);
+  taskName=profile.artwork().task().name();
+  Class<?> task=Class.forName(taskName,false,loader);
+  tierChange=profile.artwork().tiered()?field(task,"$isTierChange"):null;
   media=field(task,"$mediaItem");owner=field(task,"this$0");label=field(task,"label");
   path=resolveArtworkPath(loader,task,media.getType());
   bitmap=field(owner.getType(),"imageBitmapOwner");refresh=owner.getType().getMethod("refreshCurrentCover");
@@ -60,9 +63,13 @@ final class HostCoverStatus {
   return method;
  }
  HookHandle install(){
-  return WorkshopApi.hookRegistrar().hookMethod(TASK,"invokeSuspend",List.of("java.lang.Object"),new MethodHook(50){
+  return WorkshopApi.hookRegistrar().hookMethod(taskName,"invokeSuspend",List.of("java.lang.Object"),new MethodHook(50){
    @Override public void before(MethodHookParam call){
-    try{Object task=call.getThisObject();if(label.getInt(task)==0){Object item=media.get(task);
+    try{Object task=call.getThisObject();
+     // Alpha can return Unit without publishing anything on a size-tier change.
+     // Keep the current track's readiness while the host resizes its own painter.
+     if(tierChange!=null&&tierChange.getBoolean(task))return;
+     if(label.getInt(task)==0){Object item=media.get(task);
      CoverAvailability.Ticket ticket=state.begin(item==null?null:(String)path.invoke(item),current.get(),System.nanoTime());
      if(ticket!=null)tickets.put(task,ticket);
     }}catch(ReflectiveOperationException|RuntimeException ignored){}
@@ -81,12 +88,19 @@ final class HostCoverStatus {
  }
  void refreshCurrent()throws Exception{Object value=service.get(null);if(value!=null)refresh.invoke(value);}
  java.awt.image.BufferedImage labelPreview(String song)throws ReflectiveOperationException{
+  return readPublished(song,DiscImage::labelPreview);
+ }
+ Integer dominant(String song)throws ReflectiveOperationException{
+  return readPublished(song,DiscImage::dominant);
+ }
+ private <T> T readPublished(String song,java.util.function.Function<org.jetbrains.skia.Bitmap,T> read)
+     throws ReflectiveOperationException{
   if(!state.available(song)||!Objects.equals(song,current.get()))return null;
   Object playback=service.get(null);
   if(playback==null)return null;
   if(!(bitmap.get(playback) instanceof com.xuncorp.voxzen.image.RefCountedImageBitmap cover))return null;
   try(var reference=cover.acquire()){
-   var preview=DiscImage.labelPreview(androidx.compose.ui.graphics.SkiaImageAsset_skikoKt.asSkiaBitmap(reference.getBitmap()));
+   var preview=read.apply(androidx.compose.ui.graphics.SkiaImageAsset_skikoKt.asSkiaBitmap(reference.getBitmap()));
    return state.available(song)&&Objects.equals(song,current.get())&&bitmap.get(playback)==cover?preview:null;
   }
  }

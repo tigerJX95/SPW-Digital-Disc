@@ -254,6 +254,8 @@ public class ReflectionTest {
   int skipped=0, retained=0;
   var live=FirstRevealPreparationTest.liveFinishes();
   var vinylCache=RootRenderer.Finishes.class.getDeclaredField("vinyl");
+  var trimCache=RootRenderer.Finishes.class.getDeclaredField("trim");
+  trimCache.setAccessible(true);
   var reelCache=RootRenderer.Finishes.class.getDeclaredField("reel");
   vinylCache.setAccessible(true);
   reelCache.setAccessible(true);
@@ -263,6 +265,7 @@ public class ReflectionTest {
    for(float exposed:new float[]{0.05f,0.15f,0.25f,0.35f,0.45f,0.55f,0.75f,1f}){
     // The test adapter stores path geometry on its owner raster.
     vinylCache.set(live,null);
+    trimCache.set(live,null);
     reelCache.set(live,null);
     var reference=new RootRasterTest.Raster(width,canvasHeight);
     var optimized=new RootRasterTest.Raster(width,canvasHeight);

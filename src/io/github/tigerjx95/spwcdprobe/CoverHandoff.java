@@ -34,9 +34,23 @@ record CoverHandoff(float scale) {
  static final class ReturnPosition {
   private static final long ADJUST_NS=80_000_000L;
   private static final long CASE_QUIET_NS=64_000_000L;
+  // Leave time for two matching samples, the full adjustment and one
+  // additional sample even at the largest visible case step.
+  static final long CASE_PROBE_LEAD_NS=Math.max(ADJUST_NS,CASE_QUIET_NS)+3*DiscTransition.MAX_CASE_DRAW_STEP_NS;
   private Rect previousNative,quietBounds;
   private ReturnAdjustment measured,from=ReturnAdjustment.ZERO,target=ReturnAdjustment.ZERO;
-  private long started,quietSince;
+  private long started,quietSince,lastProbe;
+  private Rect probeOrigin;
+  private boolean probePrimary;
+  // After two actual matching measurements, continue animating every
+  // frame but avoid another full native image walk until the next probe.
+  // A page swap, resized slot or final handoff always requires fresh data.
+  boolean caseProbeDue(Rect origin,boolean primary,boolean finished,long now){
+   if(!finished&&stable()&&origin!=null&&origin.equals(probeOrigin)&&primary==probePrimary
+       &&now>=lastProbe&&now-lastProbe<48_000_000L)return false;
+   lastProbe=now;probeOrigin=origin;probePrimary=primary;
+   return true;
+  }
 
   ReturnAdjustment observe(Rect origin,Rect nativeBounds,long now){
    ReturnAdjustment current=adjustment(now);
@@ -59,10 +73,11 @@ record CoverHandoff(float scale) {
    return quietBounds!=null&&now-quietSince>=CASE_QUIET_NS&&aligned(published);
   }
   void reset(){
+   lastProbe=0;probeOrigin=null;
    previousNative=quietBounds=null;measured=null;from=target=ReturnAdjustment.ZERO;started=quietSince=0;
   }
 
-  private ReturnAdjustment adjustment(long now){
+  ReturnAdjustment adjustment(long now){
    if(from.equals(target)||now-started>=ADJUST_NS)return target;
    float t=Math.max(0,(float)((double)(now-started)/ADJUST_NS));
    float eased=t*t*(3-2*t);
@@ -118,6 +133,17 @@ record CoverHandoff(float scale) {
   return growth>=-maxShrink&&growth<=originalSide*.5f
       &&Math.abs(centerX(origin)-centerX(bounds))<=maxDrift+extra*.25f
       &&Math.abs(centerY(origin)-centerY(bounds))<=maxDrift+extra;
+ }
+
+ // A tilted image's projected rectangle can be wider than its slot. Only
+ // use the actual, unchanged layout to correct that specific shrink. The
+ // caller also requires the same decoded painter on the leading side.
+ static boolean matchesRestoredLayout(Rect click,long clickedArea,Rect live,long liveArea){
+  if(click==null||clickedArea<=0||clickedArea!=liveArea||atLayoutSize(click,clickedArea)
+      ||!atLayoutSize(live,liveArea))return false;
+  float dw=click.getWidth()-live.getWidth(),dh=click.getHeight()-live.getHeight();
+  if(dw< -1||dh< -1||dw>live.getWidth()*.06f||dh>live.getHeight()*.06f)return false;
+  return matchesReturnSlot(centeredRect(centerX(click),centerY(click),live.getWidth(),live.getHeight()),live);
  }
 
  static boolean matchesPlaceholderSlot(Rect origin,Rect bounds){

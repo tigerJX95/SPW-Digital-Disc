@@ -2,13 +2,9 @@ package io.github.tigerjx95.spwcdprobe;
 
 import androidx.compose.ui.geometry.Rect;
 import androidx.compose.ui.graphics.Brush;
-import androidx.compose.ui.graphics.Canvas;
-import androidx.compose.ui.graphics.Color;
-import androidx.compose.ui.graphics.ColorFilter;
 import androidx.compose.ui.graphics.ColorKt;
 import androidx.compose.ui.graphics.Paint;
 import androidx.compose.ui.graphics.drawscope.DrawScope;
-import androidx.compose.ui.graphics.drawscope.DrawStyle;
 import androidx.compose.ui.graphics.drawscope.Fill;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -118,11 +114,10 @@ final class CoverSignatureOverlay {
   private static final List<?> COLORS;
   static{
    try{
-    CLIP_RECT=Canvas.class.getMethod("clipRect-N_I0leg",float.class,float.class,float.class,float.class,int.class);
+    CLIP_RECT=ComposeHostBindings.Drawing.CLIP_RECT;
     LINEAR=Brush.Companion.getClass().getMethod("linearGradient-mHitzGk",List.class,long.class,long.class,int.class);
-    DRAW_RECT=DrawScope.class.getMethod("drawRect-AsUm42w",Brush.class,long.class,long.class,float.class,
-        DrawStyle.class,ColorFilter.class,int.class);
-    var box=Color.class.getMethod("box-impl",long.class);
+    DRAW_RECT=ComposeHostBindings.Mask.DRAW_RECT;
+    var box=ComposeHostBindings.Drawing.BOX_COLOR;
     COLORS=List.of(box.invoke(null,ColorKt.Color(0xff000000)),box.invoke(null,ColorKt.Color(0x00000000)));
    }catch(ReflectiveOperationException error){throw new ExceptionInInitializerError(error);}
   }

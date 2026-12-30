@@ -1,4 +1,5 @@
 import java.util.regex.Matcher
+import groovy.json.JsonSlurper
 
 // Local Java build route; use the existing JDK25 / Gradle9.8 toolchain.
 // Host dependencies are compileOnly and are never bundled in the plugin.
@@ -10,6 +11,10 @@ version = file('plugin/MANIFEST.MF').withInputStream {
 if (!version || version == 'unspecified') throw new GradleException('Missing Plugin-Version in plugin/MANIFEST.MF')
 def host = providers.gradleProperty('saltPlayerArchive')
 def kotlinVersion = '2.4.20'
+// Public API coordinates match Moriafly/spw-workshop-api's dev25 catalog.
+// The verified player includes the API. A separate SDK can be supplied for cross-checking.
+def workshopApiVersion = '0.1.0-dev25'
+def workshopApiArchive = providers.gradleProperty('workshopApiArchive')
 def saltUiVersion = '3.1.0'
 def composeDesktopVersion = '1.13.0'
 def saltUiDependencyDir = providers.gradleProperty('saltUiDependencyDir')
@@ -22,19 +27,28 @@ configurations {
 }
 java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
 sourceSets.main.java.srcDirs = ['src']
+def composeDesktopModules = [
+    'runtime:runtime-desktop', 'foundation:foundation-layout-desktop',
+    'ui:ui-desktop', 'ui:ui-geometry-desktop', 'ui:ui-graphics-desktop',
+    'ui:ui-text-desktop', 'ui:ui-unit-desktop', 'ui:ui-util-desktop'
+]
+// Offline builds use only the named dependencies. An unrelated compiler
+// or SDK in the same directory must not become part of a build.
+def offlineDir = saltUiDependencyDir.isPresent() ? file(saltUiDependencyDir.get()) : null
+def compilerNames = ['kotlin-compiler-embeddable', 'kotlin-build-tools-api', 'kotlin-stdlib',
+                     'kotlin-script-runtime', 'kotlin-daemon-embeddable'].collect { "$it-$kotlinVersion" } +
+                    ['kotlin-reflect-1.6.10', 'kotlinx-coroutines-core-jvm-1.8.0', 'annotations-24.1.0']
+def composePlugin = "kotlin-compose-compiler-plugin-embeddable-$kotlinVersion"
+def sdkNames = ["salt-ui-desktop-$saltUiVersion", "kotlin-stdlib-$kotlinVersion", 'annotations-24.1.0'] +
+               composeDesktopModules.collect { "${it.split(':')[1]}-$composeDesktopVersion" }
+def offlineJars = { names -> names.collect { new File(offlineDir, it + '.jar') } }
 dependencies {
+    if (workshopApiArchive.isPresent()) compileOnly files(workshopApiArchive)
     compileOnly files(host)
-    if (saltUiDependencyDir.isPresent()) {
-        def jars = fileTree(saltUiDependencyDir.get()) { include '*.jar' }
-        saltKotlinCompiler jars.matching {
-            include 'kotlin-compiler-embeddable-*', 'kotlin-build-tools-api-*', 'kotlin-stdlib-*',
-                'kotlin-script-runtime-*', 'kotlin-daemon-embeddable-*', 'kotlin-reflect-*',
-                'kotlinx-coroutines-core-jvm-1.8.0.jar', 'annotations-*'
-        }
-        saltComposeCompiler files(file("${saltUiDependencyDir.get()}/kotlin-compose-compiler-plugin-embeddable-${kotlinVersion}.jar"))
-        saltUiSdk jars.matching {
-            include "salt-ui-desktop-${saltUiVersion}.jar", "*-desktop-${composeDesktopVersion}.jar", 'kotlin-stdlib-*', 'annotations-*'
-        }
+    if (offlineDir != null) {
+        saltKotlinCompiler files(offlineJars(compilerNames))
+        saltComposeCompiler files(offlineJars([composePlugin]))
+        saltUiSdk files(offlineJars(sdkNames))
     } else {
         saltKotlinCompiler "org.jetbrains.kotlin:kotlin-compiler-embeddable:${kotlinVersion}"
         saltComposeCompiler("org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:${kotlinVersion}") {
@@ -43,11 +57,6 @@ dependencies {
         saltUiSdk "io.github.moriafly:salt-ui-desktop:${saltUiVersion}"
         saltUiSdk "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
         saltUiSdk 'org.jetbrains:annotations:24.1.0'
-        def composeDesktopModules = [
-            'runtime:runtime-desktop', 'foundation:foundation-layout-desktop',
-            'ui:ui-desktop', 'ui:ui-geometry-desktop', 'ui:ui-graphics-desktop',
-            'ui:ui-text-desktop', 'ui:ui-unit-desktop', 'ui:ui-util-desktop'
-        ]
         composeDesktopModules.each { saltUiSdk "org.jetbrains.compose.${it}:${composeDesktopVersion}" }
     }
 }
@@ -55,10 +64,41 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.
 tasks.register('verifyHost', Exec) {
     commandLine (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3'), 'scripts/verify_host.py', host.getOrElse('MISSING_HOST')
 }
+if (offlineDir != null) {
+    def sdkLock = file('scripts/offline-sdk.sha256')
+    def selected = offlineJars(compilerNames + [composePlugin] + sdkNames).toSet()
+    tasks.register('verifyOfflineSdk') {
+        // No task outputs. Check the bytes even when the compiler would be up to date.
+        inputs.file(sdkLock)
+        doLast {
+            def expected = [:]
+            sdkLock.eachLine('UTF-8') { line ->
+                def match = line =~ /^([0-9a-f]{64})  ([A-Za-z0-9_.-]+[.]jar)$/
+                if (!match.matches() || expected.put(match.group(2), match.group(1)) != null)
+                    throw new GradleException('Invalid offline SDK lock entry')
+            }
+            if (selected.collect { it.name }.toSet() != expected.keySet())
+                throw new GradleException('Offline dependency versions do not match scripts/offline-sdk.sha256')
+            byte[] buffer = new byte[65536]
+            selected.each { jar ->
+                if (!jar.isFile()) throw new GradleException("Missing offline SDK file: ${jar.name}")
+                def hash = java.security.MessageDigest.getInstance('SHA-256')
+                jar.withInputStream { stream ->
+                    int count
+                    while ((count = stream.read(buffer)) != -1) hash.update(buffer, 0, count)
+                }
+                if (hash.digest().encodeHex().toString() != expected[jar.name])
+                    throw new GradleException("Offline SDK SHA-256 mismatch: ${jar.name}")
+            }
+            logger.lifecycle("Verified ${selected.size()} offline SDK JARs")
+        }
+    }
+}
 def saltClasses = layout.buildDirectory.dir('classes/kotlin/saltUi')
 def saltSources = fileTree('src/kotlin') { include '**/*.kt' }
 tasks.register('compileSaltUi', JavaExec) {
     dependsOn 'verifyHost'
+    if (offlineDir != null) dependsOn 'verifyOfflineSdk'
     classpath = configurations.saltKotlinCompiler
     mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
     inputs.files(saltSources, configurations.saltUiSdk, configurations.saltComposeCompiler, files(host))
@@ -78,6 +118,27 @@ tasks.named('compileJava') {
 // Keep the checked-in GitHub form in sync with the installable package.
 def bugForm = layout.projectDirectory.file('.github/ISSUE_TEMPLATE/01-bug-report.yml').asFile
 def pluginVersion = version.toString()
+if (pluginVersion.toUpperCase(Locale.ROOT).contains('-RC') &&
+        !(pluginVersion ==~ /[0-9]+\.[0-9]+\.[0-9]+-RC[0-9]+/)) {
+    throw new GradleException('Invalid Plugin-Version. Use a semantic version such as 1.22.0.')
+}
+// Use only the checked-in settings and replace any previously generated schema.
+def publicSettings = file('plugin/preference_config.json')
+def packagedSettings = layout.buildDirectory.file('generated/plugin/preference_config.json')
+tasks.register('preparePluginSettings') {
+    inputs.file(publicSettings)
+    outputs.file(packagedSettings)
+    doLast {
+        def schema = new JsonSlurper().parseText(publicSettings.getText('UTF-8'))
+        def items = schema.configs[0].preferences
+        if (schema.configs.size() != 1 || items.size() != 10 ||
+                schema.toString() =~ /case_trial_|case_hinge_set|showCaseTrial|组合预热|对照测试|当前生效组/)
+            throw new GradleException('Only the ten standard preferences may be shipped')
+        def target = packagedSettings.get().asFile
+        target.parentFile.mkdirs()
+        target.bytes = publicSettings.bytes
+    }
+}
 tasks.register('syncBugReportVersion') {
     inputs.property('pluginVersion', pluginVersion)
     outputs.file(bugForm)
@@ -89,18 +150,106 @@ tasks.register('syncBugReportVersion') {
         if (updated != original) bugForm.setText(updated, 'UTF-8')
     }
 }
+// Check the exact public method/field descriptors emitted by Java and Kotlin
+// against the player even when building with a separate compile-only SDK.
+tasks.register('verifyPublicApi', Exec) {
+    dependsOn 'compileJava', 'verifyHost'
+    def javaExe = System.getProperty('os.name').toLowerCase().contains('windows') ? 'java.exe' : 'java'
+    def checker = file('scripts/VerifyPublicApi.java')
+    executable new File(System.getProperty('java.home'), "bin/${javaExe}")
+    args '-Dfile.encoding=UTF-8', checker, file(host.getOrElse('MISSING_HOST')),
+        layout.buildDirectory.dir('classes/java/main').get().asFile, saltClasses.get().asFile,
+        saltUiVersion, workshopApiVersion
+    if (workshopApiArchive.isPresent()) args file(workshopApiArchive.get())
+}
+// Run against the actual Java and Kotlin outputs. The gate uses the verified
+// compile-only player on the build machine. Test classes stay out of the ZIP.
+def caseChecks = ['SpinePaletteTest', 'SleeveEdgeTest', 'NumberedDiscArtworkTest', 'BookletDiscOrderTest', 'PatternEdgeTimingTest', 'OuterSpineLayoutTest', 'LogRotationTest', 'EntryTraceTest', 'PrimaryWindowPolicyTest', 'PrimaryResumeTest', 'ClosedCoverPolicyTest', 'CaseLightTest', 'CaseDwellTest', 'CaseEarlyTraceTest', 'CaseHingeTraceTest', 'SecondaryWarmupTest', 'OrbitShortDragTest', 'CaseClockTest', 'LidSpinSequenceTest',
+                  'CaseLidBoundaryTest', 'CasePageEndpointTest', 'CaseSettingsRecoveryTest', 'CaseTrialTest', 'RestoredPageTravelTest']
+def caseTests = layout.buildDirectory.dir('caseRegression/classes')
+def caseClasspath = files(sourceSets.main.output.classesDirs, saltClasses, host)
+tasks.register('compileCaseRegression', JavaCompile) {
+    dependsOn 'verifyPublicApi'
+    source 'tests/SheetFixture.java'
+    source caseChecks.collect { file("tests/${it}.java") }
+    source 'tests/RootRasterTest.java', 'tests/FrontRendererTest.java'
+    source 'tests/LocalDiscServiceTest.java', 'tests/LocalDiscFixTest.java'
+    source 'tests/TestHost.java', 'tests/BookletInputTest.java', 'tests/DiscSettingsTest.java', 'tests/JewelCaseDiscTest.java', 'tests/JewelCaseHingeTest.java'
+    classpath = caseClasspath
+    destinationDirectory = caseTests
+}
+def caseTasks = caseChecks.collect { testName ->
+    tasks.register("verify${testName}", JavaExec) {
+        dependsOn 'compileCaseRegression'
+        classpath = files(caseTests, caseClasspath)
+        mainClass = "io.github.tigerjx95.spwcdprobe.${testName}"
+        jvmArgs '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8'
+        enableAssertions = true
+        workingDir = layout.buildDirectory.dir("qa/${testName}").get().asFile
+        doFirst { workingDir.mkdirs() }
+    }
+}
+tasks.register('verifyCaseRegression') {
+    group = 'verification'
+    description = 'Check secondary warmup, drag, case lighting, frame ownership, lid endpoints and saved defaults before packaging.'
+    dependsOn caseTasks
+}
+// Only these tests shadow the sheet/painter boundary. Keep their output off
+// the host ABI, packaging and standard desktop regression class paths.
+def resumeTests = layout.buildDirectory.dir('resumeRegression/classes')
+tasks.register('compileResumeRegression', JavaCompile) {
+    dependsOn 'verifyPublicApi'
+    source 'tests/SheetFixture.java'
+    source fileTree('tests/handoff-double') {
+        include '*.java'
+        exclude 'CoverClickSceneTest.java'
+    }
+    classpath = caseClasspath
+    destinationDirectory = resumeTests
+}
+tasks.register('verifyPlaybackBarResume', JavaExec) {
+    group = 'verification'
+    description = 'Check open-page restoration, media changes and click handoff before packaging.'
+    dependsOn 'compileResumeRegression'
+    classpath = files(resumeTests, caseClasspath)
+    mainClass = 'io.github.tigerjx95.spwcdprobe.PrimaryEntryTest'
+    jvmArgs '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8'
+    enableAssertions = true
+    workingDir = layout.buildDirectory.dir('qa/PlaybackBarResume').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named('verifyCaseRegression') { dependsOn 'verifyPlaybackBarResume' }
+tasks.register('testHostRuntime', Exec) {
+    group = 'verification'
+    description = 'Verify real host bindings in standard and reduced desktop JDKs.'
+    dependsOn 'verifyPublicApi'
+    commandLine (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3'),
+        'tests/test_host_runtime.py', host.getOrElse('MISSING_HOST'),
+        layout.buildDirectory.dir('classes/java/main').get().asFile, saltClasses.get().asFile,
+        '--jdk', System.getProperty('java.home')
+}
+tasks.named('check') { dependsOn 'verifyCaseRegression', 'testHostRuntime' }
 tasks.register('plugin', Zip) {
-    dependsOn 'compileJava', 'syncBugReportVersion'
+    dependsOn 'verifyCaseRegression', 'testHostRuntime', 'syncBugReportVersion', 'preparePluginSettings'
     archiveFileName = "SPW_Digital_Disc_v${project.version}.spmod"
     destinationDirectory = layout.projectDirectory.dir('dist')
     from(layout.buildDirectory.dir('classes/java/main')) { into 'classes' }
     from(saltClasses) { into 'classes' }
     from('plugin/MANIFEST.MF') { into 'classes/META-INF' }
-    from('plugin/preference_config.json') { into 'classes' }
+    from(packagedSettings) { into 'classes' }
     from('plugin/cd-material') { into 'classes/cd-material' }
     from('plugin/reel-wordmark') { into 'classes/reel-wordmark' }
 }
 tasks.named('plugin') {
     from('LICENSE')
     from('licenses') { into 'licenses' }
+    doLast {
+        // Inspect the archive itself so a stale RC schema cannot survive a release build.
+        new java.util.zip.ZipFile(archiveFile.get().asFile).withCloseable { zip ->
+            def entryName = 'classes/preference_config.json'
+            def actual = zip.getInputStream(zip.getEntry(entryName)).bytes
+            if (!Arrays.equals(actual, publicSettings.bytes))
+                throw new GradleException('Packaged preference schema does not match the public settings')
+        }
+    }
 }

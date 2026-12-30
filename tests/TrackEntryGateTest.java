@@ -8,7 +8,7 @@ public class TrackEntryGateTest {
  public static void main(String[] args)throws Exception{
   long t=1_000_000_000L;Object art=new Object();TrackEntryGate gate=new TrackEntryGate();DiscTransition motion=new DiscTransition();
   check(!gate.observe("A",t),"initial page binds without extra track replay");
-  motion.enter();motion.ready(t);motion.tick(t+940_000_000);check(motion.pose().exposed()==1,"page entry settles");
+  motion.enter();motion.ready(t);motion.tick(t+DiscTransition.PRIMARY_COVER_NS+DiscTransition.DISC_TRAVEL_NS);check(motion.pose().exposed()==1,"page entry settles");
   int entries=0;String song="A";
   // Ten rapid changes, every 80 ms. None may start until the final selection settles.
   for(int i=0;i<10;i++){
@@ -49,9 +49,68 @@ public class TrackEntryGateTest {
   gate.request("B",now+1);gate.request("A",now+2);
   check(!gate.ready("A",art,true,true,now+2),"draw-time ABA starts settle");
   check(gate.ready("A",art,true,true,now+280_000_002L),"draw-time requests cannot strand TRACK_WAIT between timer ticks");
+  pressedTracks();
+  rollingBurst();
   cueSegmentChanges();
   cueMediaGap();
   System.out.println("PASS latest-only track entry, stable artwork, return protection and CUE segment/cross-disc transitions");
+ }
+
+ private static void rollingBurst(){
+  long ms=1_000_000L,t=4_000*ms;
+  var g=new TrackEntryGate();Object art=new Object(),replacement=new Object();
+  for(int i=0;i<12;i++){
+   t+=80*ms;g.request("r"+i,t);
+   check(!g.ready("r"+i,art,true,true,t,true,true),"hold first tick");
+   check(!g.ready("r"+i,art,true,true,t+79*ms,true,true),"coalesce intermediate records");
+  }
+  check(!g.ready("r11",art,true,true,t+175*ms,true,true),"176 ms final quiet time");
+  check(!g.ready("r10",art,true,true,t+176*ms,true,true),"stale ready record");
+  check(g.ready("r11",art,true,true,t+176*ms,true,true)&&g.timing(t+176*ms).contains("rollingBurst=true"),"ready rolling burst");
+  check(!g.ready("r11",art,true,true,t+280*ms,true,true),"no repeat");
+  t+=1000*ms;g.request("b",t-ms);g.request("c",t);
+  check(!g.ready("c",art,true,true,t,true,true),"start readiness");
+  check(!g.ready("c",replacement,true,true,t+165*ms,true,true),"changed artwork");
+  check(!g.ready("c",replacement,true,true,t+228*ms,true,true),"hold unstable replacement");
+  check(g.ready("c",replacement,true,true,t+229*ms,true,true),"64 ms stable replacement");
+  t+=1000*ms;g.request("y",t-ms);g.request("z",t);
+  check(!g.ready("z",art,true,true,t,false,true),"cold burst");
+  check(!g.ready("z",art,true,true,t+279*ms,false,true),"cold guard retained");
+  check(g.ready("z",art,true,true,t+280*ms,false,true),"cold burst original gate");
+  System.out.println("PASS rolling burst: stable 64 ms, quiet 176 ms, cold 280 ms, replacement and last-track only");
+ }
+
+ private static void pressedTracks(){
+  long ms=1_000_000L,t=1_000*ms;
+  Object art=new Object(),next=new Object();
+  var gate=new TrackEntryGate();
+  gate.request("A",t);
+  check(!gate.ready("A",art,true,true,t,true),"do not start on a single callback");
+  check(!gate.ready("A",art,true,true,t+95*ms,true),"minimum quiet window");
+  check(gate.ready("A",art,true,true,t+96*ms,true)&&gate.timing(t+96*ms).contains("fastPattern=true"),"warm isolated change");
+  check(!gate.ready("A",art,true,true,t+97*ms,true),"once per warm change");
+  t+=500*ms;gate.request("B",t);
+  check(!gate.ready("B",art,false,true,t+1500*ms,true),"a retained placeholder cannot start");
+  check(!gate.ready("B",art,true,false,t+1510*ms,true),"disc lookup still pending");
+  check(!gate.ready("B",art,true,true,t+1520*ms,true),"first real source");
+  check(!gate.ready("B",next,true,true,t+1551*ms,true),"replacement resets stable time");
+  check(!gate.ready("B",next,true,true,t+1582*ms,true),"short stable boundary");
+  check(gate.ready("B",next,true,true,t+1583*ms,true),"late current cover needs only its own settle time");
+  t+=2000*ms;gate.request("C",t);
+  gate.ready("C",next,true,true,t,false);
+  check(!gate.ready("C",next,true,true,t+96*ms,false),"cold surface keeps conservative window");
+  check(gate.ready("C",next,true,true,t+104*ms,true),"worker publication does not restart stable time");
+  t+=500*ms;
+  for(int n=0;n<10;n++){
+   String song="track"+n;
+   gate.request(song,t);
+   check(!gate.ready(song,art,true,true,t,true)&&!gate.ready(song,art,true,true,t+79*ms,true),"rapid changes are coalesced");
+   if(n<9)t+=80*ms;
+  }
+  check(!gate.ready("track9",art,true,true,t+279*ms,true),"burst keeps original debounce");
+  check(gate.ready("track9",art,true,true,t+280*ms,true)&&gate.timing(t+280*ms).contains("burst=true"),"only the last track");
+  gate.reset();
+  check(!gate.ready("track9",art,true,true,t+400*ms,true),"nothing after reset");
  }
 
  private static void cueMediaGap()throws Exception{

@@ -14,7 +14,9 @@ record SelfDrawLayout(float left,float top,float side,float width,float height,b
   return fit(viewportWidth,viewportHeight,density,true,100,jewelCaseTopDp());
  }
  private static float jewelCaseTopDp(){return OrbitControl.HEIGHT+OrbitControl.BOX_GAP+OrbitControl.TOP_INSET;}
- record OrbitArea(float top,float bottom,float controlsTop){
+ // bottom limits orbit input and framing. Painting continues to the host's
+ // lower edge, beneath the buttons and the translucent playback controls.
+ record OrbitArea(float top,float bottom,float controlsTop,float paintBottom){
   float height(){return bottom-top;}
   float centerY(){return (top+bottom)*.5f;}
   float verticalRadius(){return height()*.49f;}
@@ -23,7 +25,7 @@ record SelfDrawLayout(float left,float top,float side,float width,float height,b
   float controlsTop=viewportHeight-(PLAYBACK_SPACE_DP+OrbitControl.HEIGHT)*density;
   // Leave room for the playback controls and separate the orbit gestures
   // from the tool row. The viewer can use the space vacated at the top.
-  return new OrbitArea(22*density,controlsTop-8*density,controlsTop);
+  return new OrbitArea(22*density,controlsTop-8*density,controlsTop,viewportHeight);
  }
  private static SelfDrawLayout fit(float viewportWidth,float viewportHeight,float density,boolean secondary,int amount,float topPaddingDp){
   float padding=24*density,bottom=PLAYBACK_SPACE_DP*density,topPadding=topPaddingDp*density;
