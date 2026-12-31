@@ -82,7 +82,7 @@
         {
           "type": "button",
           "title": "自定义盘面查找顺序",
-          "summary": "拖动四种盘面文件名调整优先级。",
+          "summary": "选择外置图片或 FLAC 内嵌盘面优先，拖动调整外置文件名顺序。",
           "on_click": "io.github.tigerjx95.spwcdprobe.DiscOrderDialog.open"
         },
         {

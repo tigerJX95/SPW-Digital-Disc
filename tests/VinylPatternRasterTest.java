@@ -403,7 +403,7 @@ public final class VinylPatternRasterTest extends CasePackagingTest {
   var appearance=new Appearance(STYLE,COLOR,ReelColor.DEFAULT,VinylLabelFraming.DEFAULT,true,Shape.RAYS,false);
   var state=(androidx.compose.runtime.MutableState<Values>)field(plugin,"displaySettings").get(plugin);
   var old=state.getValue();
-  state.setValue(new Values(100,false,true,old.appearance(),old.motionSpeed(),old.rotationSpeed(),old.localNames(),
+  state.setValue(new Values(100,false,true,old.appearance(),old.motionSpeed(),old.rotationSpeed(),old.lookupOrder(),
       old.trimCover(),Map.of(selection,appearance),old.albumFramings(),DiscMotionStyle.CLASSIC,Packaging.JEWEL));
   var song="https://example.invalid/test.flac";
   var ready=new LinkedBlockingQueue<String>();

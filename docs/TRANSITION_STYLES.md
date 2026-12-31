@@ -1,8 +1,8 @@
 # 动画样式、唱片盒与 360° 欣赏
 
-SPW Digital Disc v1.22.0 · [使用说明](README.md) · [内页与封底图解](BOOKLET.md) · [彩胶花纹](VINYL.md) · [English](#english)
+SPW Digital Disc v1.23.0 · [使用说明](README.md) · [内页与封底图解](BOOKLET.md) · [彩胶花纹](VINYL.md) · [English](#english)
 
-在 `manual/` 的[中文图文手册](../manual/SPW_Digital_Disc_v1.22.0_Guide.pdf)中，第 1 页演示如何选择包装，第 6 页介绍 360° 的五个按钮，第 7 页说明收碟与返回曲库的区别。
+在 `manual/` 的[中文图文手册](../manual/SPW_Digital_Disc_v1.23.0_Guide.pdf)中，第 1 页演示如何选择包装，第 6 页介绍 360° 的五个按钮，第 7 页说明收碟与返回曲库的区别。
 
 ## 出碟动画与包装
 
@@ -73,7 +73,7 @@ SPW Digital Disc v1.22.0 · [使用说明](README.md) · [内页与封底图解]
 
 [User guide](README_EN.md) · [Read a booklet](BOOKLET_EN.md) · [Colored vinyl](VINYL_EN.md)
 
-In the [English illustrated guide](../manual/SPW_Digital_Disc_v1.22.0_Guide_EN.pdf) under `manual/`, see page 1 for case selection, page 6 for the five 360° controls and page 7 for the two ways to return to your album.
+In the [English illustrated guide](../manual/SPW_Digital_Disc_v1.23.0_Guide_EN.pdf) under `manual/`, see page 1 for case selection, page 6 for the five 360° controls and page 7 for the two ways to return to your album.
 
 ### Choose the transition
 

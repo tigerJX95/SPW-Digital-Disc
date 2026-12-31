@@ -19,7 +19,7 @@ public class ContinuousCoverTest {
   var settings=(MutableState<DiscSettings.Values>)field(CdPageProbePlugin.class,"displaySettings").get(plugin);
   var d=settings.getValue();
   settings.setValue(new DiscSettings.Values(d.amount(),d.front(),d.rotate(),d.appearance(),d.motionSpeed(),
-      d.rotationSpeed(),d.localNames(),d.trimCover(),d.albumStyles(),d.albumFramings(),
+      d.rotationSpeed(),d.lookupOrder(),d.trimCover(),d.albumStyles(),d.albumFramings(),
       DiscMotionStyle.CLASSIC,d.packaging()));
   ((MutableState<Boolean>)field(CdPageProbePlugin.class,"enabled").get(plugin)).setValue(true);
   var type=Class.forName(CdPageProbePlugin.class.getName()+"$Frame");var ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);

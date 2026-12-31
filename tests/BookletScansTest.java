@@ -118,6 +118,50 @@ public class BookletScansTest {
   }catch(UnsupportedOperationException|java.io.IOException unavailable){/* Symlinks may require privileges. */}
   check(created==closed,"all resources released");
  }
+ private void directPages(Path tmp)throws Exception{
+  var root=Files.createDirectory(tmp.resolve("jump"));
+  var art=Files.createDirectory(root.resolve("Artwork"));
+  for(int i=1;i<=48;i++)picture(art,"彩页"+i+".png",i+40,40);
+  scans.discover(root);drain();scans.toggle();
+  var first=view.image();
+  scans.jump(first,-1);scans.jump(first,48);scans.jump(new Object(),5);
+  check(!view.busy()&&disk.isEmpty(),"invalid page and stale menu ignored");
+  scans.jump(first,9);
+  check(view.page()==0&&view.image()==first&&view.target()==9,"old page remains visible");
+  drain();
+  check(view.width()==50&&view.label().equals("10 / 48")&&created==2,"direct decode only");
+  var tenth=view.image();
+  scans.jump(first,0);check(view.image()==tenth,"old input ignored");
+  scans.jump(tenth,34);decode();scans.jump(tenth,6);scans.jump(tenth,22);
+  drain();
+  check(view.page()==22&&view.width()==63&&created==4&&closed==2,"late 35 dropped, 7 skipped, 23 wins");
+  scans.jump(view.image(),9);
+  check(view.image()==tenth&&disk.isEmpty(),"instant cached return");
+  scans.magnify(tenth,.3f,.4f);var crop=view.focus();
+  scans.jump(tenth,9);
+  check(crop.enlarged()&&view.focus()==crop&&disk.isEmpty(),"same page keeps zoom");
+  Files.delete(art.resolve("彩页20.png"));
+  scans.jump(tenth,19);drain();
+  check(view.image()==tenth&&view.focus()==crop&&view.unavailable()==19&&view.controls().unavailable()==19
+     &&!view.busy()&&view.label().equals("10 / 48"),"missing file keeps original page and crop");
+  Files.writeString(art.resolve("彩页20.png"),"broken");
+  scans.jump(tenth,19);drain();
+  check(view.image()==tenth&&view.unavailable()==19&&view.count()==48,"no fallback to adjacent image");
+  picture(art,"彩页20.png",60,40);
+  scans.jump(tenth,19);drain();
+  check(view.page()==19&&view.width()==60&&view.unavailable()<0&&!view.focus().enlarged(),"retry restored page");
+  var here=view.image();
+  scans.jump(here,47);decode();scans.jump(here,19);drain();
+  check(view.image()==here&&!view.busy(),"current page cancels a pending jump");
+  scans.jump(here,47);decode();scans.stopTurning();drain();
+  check(view.image()==here&&!view.busy(),"close or viewer entry rejects late page");
+  scans.jump(here,3);decode();scans.toggle();drain();
+  check(!view.reading()&&!view.busy(),"return to tracks during a jump");
+  scans.toggle();scans.jump(here,5);decode();scans.discover(tmp.resolve("jump-other"));drain();
+  check(view==null&&created==closed,"album change releases late page");
+  scans.discover(root);drain();scans.toggle();scans.jump(view.image(),47);decode();scans.clear();drain();
+  check(view==null&&created==closed,"dispose during load");
+ }
  private static Path wavRoot(Path folder,String album){
   var wav=new MediaItem("One","Artist",album,"Artist",folder.resolve("Disc.wav").toString(),
       "disc",2008,"",1,4000,false,true);
@@ -136,6 +180,9 @@ public class BookletScansTest {
        &&JewelCaseRenderer.Footer.BOOKLET.visible(view!=null,false),name+" 13 named images must enable the single-track-page book button");
    scans.toggle();
    var unnumbered=new HashSet<>(List.of(120,121,122,123));
+   scans.jump(view.image(),9);drain();
+   check(view.page()==9&&unnumbered.contains(view.width()),name+" direct jump through mixed filenames");
+   scans.jump(view.image(),0);drain();
    for(int i=1;i<=13;i++){
     if(i>1){scans.turn(1);drain();}
     check(view.page()==i-1&&(i<=9?view.width()==100+i:unnumbered.remove(view.width())),name+" page "+i);
@@ -177,6 +224,9 @@ public class BookletScansTest {
   picture(Files.createDirectory(two.resolve("Booklet")),"01.jpg",85,7);
   scans.discover(one);drain();scans.toggle();
   check(view.count()==21&&view.width()==31,"Artwork first page");
+  scans.jump(view.image(),20);drain();
+  check(view.width()==51&&scans.usesSharedRoot(wavRoot(two,"")),"jump within a shared two-disc booklet");
+  scans.jump(view.image(),0);drain();
   for(int page=1;page<=21;page++){
    if(page>1){scans.turn(1);drain();}
    check(view.page()==page-1&&view.width()==30+page,"numeric order "+page);
@@ -286,6 +336,7 @@ public class BookletScansTest {
   Path root=Files.createTempDirectory("spw-booklet");
   try{
    new BookletScansTest().arbitraryPages(root);
+   new BookletScansTest().directPages(root);
    new BookletScansTest().run(root);new BookletScansTest().artworkChecks(root);geometry();
    javax.swing.SwingUtilities.invokeAndWait(()->{
     try{frameChecks(root);}catch(Exception error){throw new AssertionError(error);}

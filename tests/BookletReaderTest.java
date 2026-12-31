@@ -49,22 +49,29 @@ public class BookletReaderTest extends BookletInputTest {
   return (BookletScans.View<Image>)player.get("scanView");
  }
  private void start(MediaItem item)throws Exception{
+  start(item,DiscSettings.Packaging.JEWEL);
+ }
+ private void start(MediaItem item,DiscSettings.Packaging kind)throws Exception{
   player=new JewelCaseDiscTest.Player();
   var f=player.type.getDeclaredField("caseRearScope");f.setAccessible(true);
   f.set(player.frame,method(f.getType(),"of",MediaItem.class).invoke(null,item));
   var renderer=player.type.getDeclaredField("jewelCase");renderer.setAccessible(true);
-  renderer.set(player.frame,new JewelCaseRenderer(null));
+  var stock=player.type.getDeclaredField("casePackaging");stock.setAccessible(true);stock.set(player.frame,kind);
+  var make=JewelCaseRenderer.class.getDeclaredConstructor(JewelCaseMaterial.class,boolean.class,
+      DiscSettings.Packaging.class,boolean.class,boolean.class);
+  make.setAccessible(true);renderer.set(player.frame,make.newInstance(null,false,kind,false,false));
   var motion=(DiscTransition)value(player.frame,"motion");
   motion.enter();player.action("refreshScans");motion.ready(1);motion.tick(1_000_000_001L);
   var reader=method(CdPageProbePlugin.class,"caseControls",Composer.class,player.type,SelfDrawLayout.class,
       SelfDrawLayout.OrbitArea.class,float.class,CoverWhiteBorders.Mode.class);
   var plugin=value(player.frame,"this$0");
   var plan=new SelfDrawLayout(0,0,400,800,600,true);
-  scene=new ImageComposeScene(800,600,DensityKt.Density(1,1),kotlinx.coroutines.Dispatchers.getUnconfined(),(c,flags)->{
+  float density=kind==DiscSettings.Packaging.GATEFOLD?1.5f:1f;
+  scene=new ImageComposeScene(800,600,DensityKt.Density(density,1),kotlinx.coroutines.Dispatchers.getUnconfined(),(c,flags)->{
    BoxKt.Box(Modifier.Companion,Alignment.Companion.getTopStart(),false,(box,cc,fl)->{
     try{
-     SpacerKt.Spacer(CanvasWidget.modifier(plan,1,()->{under++;return Unit.INSTANCE;}),cc,0);
-     reader.invoke(plugin,cc,player.frame,plan,SelfDrawLayout.orbitArea(600,1),1f,CoverWhiteBorders.Mode.OFF);
+     SpacerKt.Spacer(CanvasWidget.modifier(plan,density,()->{under++;return Unit.INSTANCE;}),cc,0);
+     reader.invoke(plugin,cc,player.frame,plan,SelfDrawLayout.orbitArea(600,density),density,CoverWhiteBorders.Mode.OFF);
     }catch(Exception e){throw new IllegalStateException(e);}
     return Unit.INSTANCE;
    },c,0,0);
@@ -109,6 +116,141 @@ public class BookletReaderTest extends BookletInputTest {
    if(scene!=null)scene.close();
    if(player!=null)player.action("clearCase");
   }
+ }
+ private void picker(Path root,DiscSettings.Packaging kind,int count)throws Exception{
+  var dir=Files.createDirectory(root.resolve(kind.name()+count));
+  var art=Files.createDirectory(dir.resolve("Booklet"));
+  for(int i=1;i<=count;i++)Files.write(art.resolve(i+".png"),FlacPicturesTest.pngWidth(100+i));
+  var item=new MediaItem("Track","Artist","Album","Artist",dir.resolve("01.wav").toString(),"1",2013,"",1,280000,false,true);
+  ui(()->{start(item,kind);return null;});
+  try{
+   await(()->view()!=null);
+   ui(()->{
+    paint();paint();click(58,370);
+    check(under==1,"track counter unchanged");
+    click(200,370);check(view().reading(),"read scans");
+    click(58,370);
+    if(count==1){
+     check(under==2&&!view().busy(),"single scan has no hidden picker");return null;
+    }
+    click(307,170);check(under==1,"outside dismiss stays on paper");
+    click(58,370);
+    if(count>16){
+     click(195,184);click(195,184);click(147,219);
+     check(view().target()==34&&view().page()==0,"group 3 page 35");
+     click(58,370);click(49,184);click(49,184);click(147,254);
+     check(view().target()==6,"can request 7 while 35 pending");
+     click(58,370);click(195,184);click(147,254);
+     check(view().target()==22,"last requested page 23");
+    }else{
+     click(98,289);
+     check(view().target()==9&&view().page()==0,"13 scans, 1 to 10");
+    }
+    check(under==1,"no unintended close");
+    return null;
+   });
+   if(count==1)return;
+   int goal=count>16?22:9;
+   await(()->view().page()==goal&&!view().busy());
+   ui(()->{
+    paint();check(view().width()==101+goal,"selected raster");
+    send("Scroll",220,172,false,-3);
+    check(view().focus().enlarged(),"wheel after jump");
+    var before=view().focus();
+    send("Press",210,165,true,0);send("Move",170,160,true,0);send("Release",170,160,false,0);
+    var after=view().focus();check(!before.equals(after),"drag after jump");
+    click(58,370);if(count>16)click(147,254);else click(98,289);
+    check(view().focus().equals(after)&&!view().busy(),"same page keeps position");
+    click(152,370);check(view().target()==goal-1&&under==1,"previous arrow after jump");
+    return null;
+   });
+   await(()->view().page()==goal-1&&!view().busy());
+   ui(()->{
+    paint();click(248,370);
+    check(view().page()==goal&&!view().focus().enlarged(),"next arrow after jump");
+    return null;
+   });
+   if(count==13){
+    Files.delete(art.resolve("13.png"));
+    ui(()->{click(58,370);click(49,324);return null;});
+    await(()->view().unavailable()==12);
+    Files.write(art.resolve("13.png"),FlacPicturesTest.pngWidth(113));
+    ui(()->{
+     paint();check(view().page()==9&&view().width()==110&&view().count()==13,"no replacement on unreadable page");
+     click(58,370);click(49,324);return null;
+    });
+    await(()->view().page()==12&&view().unavailable()<0);
+   }
+   if(count==128){
+    ui(()->{
+     click(58,370);
+     for(int group=1;group<7;group++)click(195,184);
+     click(195,324);
+     check(view().target()==127,"last button reaches page 128");
+     return null;
+    });
+    await(()->view().page()==127);
+   }
+   ui(()->{
+    paint();
+    click(58,370);click(200,370);
+    check(!view().reading()&&under==1,"return to tracks with picker open");
+    return null;
+   });
+  }finally{ui(()->{scene.close();player.action("clearCase");return null;});}
+ }
+ // Count images, including double-width scans, and keep all navigation on
+ // the original page counter, arrows, magnifier and image gestures.
+ private void landscape(Path root,DiscSettings.Packaging kind,int count)throws Exception{
+  var dir=Files.createDirectory(root.resolve(kind.name()+"Wide"+count));
+  var art=Files.createDirectory(dir.resolve("Artwork"));
+  var wide=DiscArtwork.encode(new BufferedImage(801,400,BufferedImage.TYPE_INT_RGB));
+  for(int i=1;i<=count;i++)Files.write(art.resolve("彩页"+i+".png"),i==1||i==count?wide:FlacPicturesTest.pngWidth(100+i));
+  var item=new MediaItem("Track","Artist","Album","Artist",dir.resolve("01.wav").toString(),"1",2013,"",1,280000,false,true);
+  ui(()->{start(item,kind);return null;});
+  try{
+   await(()->view()!=null);
+   ui(()->{
+    paint();paint();click(200,370);
+    var image=view().image();
+    check(view().reading()&&view().width()==801&&view().count()==count,"one scan per page");
+    click(294,370);
+    check(under==1&&view().focus()==BookletViewport.FIT,"no extra action between next and magnifier");
+    for(int x:new int[]{110,290}){
+     time+=600;click(x,170);click(x,170);
+     var crop=view().focus();
+     check(crop.zoom()==2&&(x<200?crop.x()>0:crop.x()<0),"double click anchors on either side");
+     send("Press",200,175,true,0);send("Move",x,175,true,0);send("Release",x,175,false,0);
+     check(view().image()==image&&view().focus().x()!=crop.x(),"pan without changing scan");
+     click(340,370);
+     check(view().focus()==BookletViewport.FIT,"magnifier restores full image");
+    }
+    click(58,370);
+    int last=count-1;
+    for(int group=0;group<last/16;group++)click(195,184);
+    check(view().image()==image&&!view().busy(),"browsing groups does not turn pages");
+    click(49+49*(last%4),219+35*((last%16)/4));
+    check(view().target()==last&&under==1,"last numbered cell targets the last scan");
+    return null;
+   });
+   await(()->!view().busy()&&view().page()==count-1);
+   ui(()->{
+    paint();check(view().label().equals(count+" / "+count)&&view().focus()==BookletViewport.FIT,"last image fits");
+    click(58,370);click(49,219);
+    check(view().target()==(count-1)/16*16&&under==1,"picker reopens on current group");
+    return null;
+   });
+   await(()->!view().busy());
+   ui(()->{
+    paint();
+    if(count>16){
+     click(152,370);
+     check(view().target()==(count-1)/16*16-1&&under==1,"previous arrow crosses group boundary");
+    }
+    return null;
+   });
+   await(()->!view().busy());
+  }finally{ui(()->{scene.close();player.action("clearCase");return null;});}
  }
  private void test(Path dir)throws Exception{
   var big=new BufferedImage(2000,1500,BufferedImage.TYPE_INT_RGB);
@@ -197,8 +339,15 @@ public class BookletReaderTest extends BookletInputTest {
   try{
    ui(()->{new BookletReaderTest().tracks(dir);return null;});
    new BookletReaderTest().test(dir);
+   new BookletReaderTest().picker(dir,DiscSettings.Packaging.JEWEL,1);
+   new BookletReaderTest().picker(dir,DiscSettings.Packaging.GATEFOLD,128);
+   for(var kind:DiscSettings.Packaging.values()){
+    for(int count:new int[]{16,17,40})new BookletReaderTest().landscape(dir,kind,count);
+    new BookletReaderTest().picker(dir,kind,13);
+    new BookletReaderTest().picker(dir,kind,48);
+   }
   }
   finally{try(var files=Files.walk(dir)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
-  System.out.println("PASS Compose row hover, CUE click routing, real booklet controls, native detail during held drag, footer isolation and return");
+  System.out.println("PASS Compose row hover, CUE routing, HD drag, both case pickers, 100/150% DPI, 1/13/16/17/40/48/128 scans, 35->7->23, retry, wide scan zoom and footer isolation");
  }
 }

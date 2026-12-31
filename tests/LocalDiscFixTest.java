@@ -70,13 +70,13 @@ public class LocalDiscFixTest {
   var ordered=LocalDiscService.candidateNames(" ../disc.jpg, cdart.png, 碟片.jpeg，disc.png, disc.png, cd.jpg ");
   check(ordered.equals(List.of("disc.png","cd.jpg","cd.png","disc.jpg")),"only four allowed names, without duplicates");
   Path alias=Files.write(folder.resolve("cdart.png"),image("png",colors[3]));
-  service.setNames(LocalDiscService.candidateNames("cdart.png"));
+  service.setOrder(new LocalDiscService.LookupOrder(LocalDiscService.candidateNames("cdart.png"),false));
   LocalDiscServiceTest.fresh(service);
   check(LocalDiscServiceTest.get(service,current.get())==null,"unrecognized names never become candidates");
   Files.write(folder.resolve("cd.jpg"),image("jpg",colors[1]));
   Path preferred=Files.write(folder.resolve("disc.png"),image("png",colors[2]));
   expect(service,current.get(),colors[1]);
-  service.setNames(ordered);service.poll();
+  service.setOrder(new LocalDiscService.LookupOrder(ordered,false));service.poll();
   var selected=LocalDiscServiceTest.get(service,current.get());
   check(selected!=null&&selected.png.getRGB(20,20)==colors[2],"current song rescans immediately when order changes");
   check("disc.png".equals(service.artworkStatus(current.get()).fileName()),"report switches to the actual preferred file");

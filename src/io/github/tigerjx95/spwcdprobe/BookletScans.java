@@ -20,18 +20,21 @@ final class BookletScans<T extends AutoCloseable> {
  static final int DETAIL_EDGE=(int)Math.min(4096,Math.sqrt(Runtime.getRuntime().maxMemory()/32d));
  private static final Pattern NUMBERED=Pattern.compile("(?:booklet|内页)[ _.-]*[0-9]*",Pattern.CASE_INSENSITIVE);
  record View<T>(T image,int width,int height,int page,int target,int count,String label,
-     BookletViewport focus,T detail){
+     BookletViewport focus,T detail,int unavailable){
+  View(T image,int width,int height,int page,int target,int count,String label,BookletViewport focus,T detail){
+   this(image,width,height,page,target,count,label,focus,detail,-1);
+  }
   View(T image,int width,int height,int page,int target,int count,String label){
    this(image,width,height,page,target,count,label,BookletViewport.FIT,null);
   }
   // The preview is also the page identity. A sharper raster must not move
   // the controls or interrupt a drag already in progress.
   View<T> controls(){
-   return focus.enlarged()?new View<>(image,width,height,page,target,count,label):this;
+   return focus.enlarged()?new View<>(image,width,height,page,target,count,label,BookletViewport.FIT,null,unavailable):this;
   }
   boolean sameControls(View<?> previous){
    return previous!=null&&image==previous.image()&&page==previous.page()
-       &&target==previous.target()&&count==previous.count();
+       &&target==previous.target()&&count==previous.count()&&unavailable==previous.unavailable();
   }
   boolean reading(){return image!=null;}
   boolean busy(){return target!=page;}
@@ -56,8 +59,8 @@ final class BookletScans<T extends AutoCloseable> {
  private BookletViewport focus=BookletViewport.FIT;
  private boolean detailRequested;
  private String label;
- private int shown,target;
- private boolean reading,shared,active;
+ private int shown,target,unavailable=-1;
+ private boolean reading,shared,active,exact;
  private volatile long revision;
  private Runnable waiting;
 
@@ -85,7 +88,7 @@ final class BookletScans<T extends AutoCloseable> {
   release(current);release(previous);current=previous=null;
  }
  private void cancel(){
-  revision++;waiting=null;target=shown;
+  revision++;waiting=null;target=shown;exact=false;unavailable=-1;
   if(detail==null)detailRequested=false;
  }
  private void resetFocus(){
@@ -122,7 +125,7 @@ final class BookletScans<T extends AutoCloseable> {
  // Return true when first-page discovery must restart after the transition.
  boolean stopTurning(){
   if(current==null&&active){cancel();return true;}
-  if(target!=shown){cancel();update();}
+  if(target!=shown||unavailable>=0){cancel();update();}
   else if(active&&detailRequested&&detail==null)cancel();
   return false;
  }
@@ -137,12 +140,20 @@ final class BookletScans<T extends AutoCloseable> {
   cancel();target=next;
   select();
  }
+ // Zero-based, just like shown/target. A menu belongs to one preview.
+ // A second choice can supersede a pending decode before it publishes.
+ void jump(Object page,int index){
+  if(!reading||current==null||page!=current.image()||index<0||index>=files.size())return;
+  if(index==target&&(exact||index==shown&&unavailable<0))return;
+  cancel();target=index;exact=target!=shown;
+  select();
+ }
  private void select(){
   if(target!=shown){
    Page file=files.get(target);
    if(previous!=null&&previous.page().equals(file)){
     resetFocus();
-    var restored=previous;previous=current;current=restored;shown=target;
+    var restored=previous;previous=current;current=restored;shown=target;exact=false;
    }else enqueue(null,null,file);
   }
   update();
@@ -154,7 +165,7 @@ final class BookletScans<T extends AutoCloseable> {
  }
  private void repaint(){
   publish.accept(new View<>(reading?current.image():null,current.width(),current.height(),
-      shown,target,files.size(),label,focus,detail==null?null:detail.image()));
+      shown,target,files.size(),label,focus,detail==null?null:detail.image(),unavailable));
  }
  // At most one running job and one latest intent, including across album changes.
  private void enqueue(Path directory,Path audio,Page page){
@@ -194,6 +205,12 @@ final class BookletScans<T extends AutoCloseable> {
    if(result==null)return;
    files=result.files();current=result.loaded();shared=result.shared();
   }else if(result==null||result.loaded()==null){
+   // An explicit page number must never silently choose a neighbour.
+   // Retain the page list so a restored file can be retried by number.
+   if(exact){
+    int failed=target;
+    cancel();unavailable=failed;update();resumeDetail();return;
+   }
    // Remove a deleted or unreadable page, then continue in the requested direction.
    boolean back=target<shown;
    var valid=new ArrayList<>(files);valid.remove(target);files=List.copyOf(valid);
@@ -202,7 +219,7 @@ final class BookletScans<T extends AutoCloseable> {
    select();return;
   }else{
    resetFocus();
-   release(previous);previous=current;current=result.loaded();shown=target;
+   release(previous);previous=current;current=result.loaded();shown=target;exact=false;
   }
   update();
  }
@@ -216,7 +233,7 @@ final class BookletScans<T extends AutoCloseable> {
   }
   var local=findIn(dir,false,stale);
   if(local!=null||audio==null||!dir.equals(audio.getParent())||stale.getAsBoolean())return local;
-  var pictures=FlacPictures.find(audio,FlacPictures.INSERT,stale);
+  var pictures=FlacPictures.booklet(audio,stale);
   if(pictures.isEmpty())return null;
   return first(pictures.stream().limit(PAGE_LIMIT).map(pic->new Page(dir,dir,audio.getFileName(),pic)).toList(),false,stale);
  }

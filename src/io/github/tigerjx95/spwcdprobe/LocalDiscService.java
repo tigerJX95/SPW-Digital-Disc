@@ -21,6 +21,20 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
   ordered.addAll(DEFAULT_NAMES);
   return List.copyOf(ordered);
  }
+ // Store the source choice and the four filename ranks in one atomic setting.
+ // Older versions ignore the optional token. It never becomes a filesystem path.
+ record LookupOrder(List<String> files,boolean embeddedFirst){
+  static final LookupOrder DEFAULT=new LookupOrder(DEFAULT_NAMES,false);
+  private static final String PREFIX="@flac6,";
+  LookupOrder{files=candidateNames(String.join(",",files));}
+  static LookupOrder parse(String saved){
+   if(saved==null||saved.isBlank()||saved.length()>2048)return DEFAULT;
+   boolean first=saved.startsWith(PREFIX);
+   String names=first?saved.substring(PREFIX.length()):saved;
+   return new LookupOrder(Arrays.asList(names.split("[,，]")),first);
+  }
+  String encode(){return (embeddedFirst?PREFIX:"")+String.join(",",files);}
+ }
  interface Pixels extends AutoCloseable {long pixelBytes();}
  interface Decoder<T>{T decode(byte[] bytes,int width,int height)throws Exception;}
  interface Draw<T>{void draw(T asset)throws Exception;}
@@ -55,11 +69,11 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
  private volatile boolean closed;
  private volatile long generation;
  private long nextScan,requestedAt;
- private List<String> names=DEFAULT_NAMES;
- void setNames(List<String> candidates){
+ private LookupOrder order=LookupOrder.DEFAULT;
+ void setOrder(LookupOrder next){
   synchronized(lock){
-   if(closed||names.equals(candidates))return;
-   names=List.copyOf(candidates);generation++;nextScan=0;
+   if(closed||order.equals(next))return;
+   order=Objects.requireNonNull(next);generation++;nextScan=0;
    rejected.clear();
   }
  }
@@ -120,12 +134,12 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
   }
   Source source=playback.get();
   String current=source.song();long now=clock.getAsLong(),ticket;
-  List<String> candidates;
+  LookupOrder lookup;
   synchronized(lock){
    // A UI request made during the host read supersedes this poll sample.
    if(closed||observedGeneration!=generation)return;
    requestSource(source);
-   if(now<nextScan)return;nextScan=now+TimeUnit.SECONDS.toNanos(1);ticket=generation;candidates=names;
+   if(now<nextScan)return;nextScan=now+TimeUnit.SECONDS.toNanos(1);ticket=generation;lookup=order;
   }
   Path audio=AlbumArtworkDirectory.audioPath(current);
   Path directory=audio==null?null:audio.getParent();
@@ -140,14 +154,19 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
    if(source.conflict()&&ticket!=reportedConflict){
     reportedConflict=ticket;diagnostic("LOCAL_CD_NUMBER_CONFLICT disc="+source.disc());
    }
-   var ordered=numbered.candidates(album,source,candidates,ticket,now,()->closed||generation!=ticket);
+   boolean flac=FlacPictures.supports(track.path());
+   // Try type 6 before even enumerating multi-disc directories when requested.
+   if(flac&&lookup.embeddedFirst()&&scan(album,track,current,ticket,List.of(),true,now)){
+    numbered.discardScan();return;
+   }
+   var ordered=numbered.candidates(album,source,lookup.files(),ticket,now,()->closed||generation!=ticket);
    if(ordered==null){
     // Resume the same iterator on the next existing worker tick. The ordinary
     // two-second lookup fallback remains independent of directory enumeration.
     synchronized(lock){if(!closed&&generation==ticket)nextScan=0;}
     return;
    }
-   if(scan(album,track,current,ticket,ordered,now))return;
+   if(scan(album,track,current,ticket,ordered,flac&&!lookup.embeddedFirst(),now))return;
   }catch(IOException|SecurityException e){
    numbered.discardScan();
    finishDefault(current,ticket);
@@ -160,12 +179,12 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
   try{var value=playback.get();return Objects.equals(expected,value.song())&&value.equals(requested);}
   catch(RuntimeException|LinkageError unavailable){return false;}
  }
- private boolean scan(AlbumArtworkDirectory album,Stamp track,String current,long ticket,List<String> candidates,long now)throws DirectoryChanged{
+ private boolean scan(AlbumArtworkDirectory album,Stamp track,String current,long ticket,List<String> candidates,boolean includeEmbedded,long now)throws DirectoryChanged{
   Path directory=album.path();
   int count=candidates.size();
-  for(int i=0;i<=count;i++){
+  int attemptsTotal=count+(includeEmbedded?1:0);
+  for(int i=0;i<attemptsTotal;i++){
    boolean embedded=i==count;
-   if(embedded&&!FlacPictures.supports(track.path()))break;
    if(closed||generation!=ticket||!matchesPlayback(current))return true;
    String name=embedded?"FLAC_PICTURE_6":candidates.get(i);
    Path file=embedded?track.path():directory.resolve(name);
@@ -192,7 +211,10 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
      if(Objects.equals(current,publishedSong)&&stamp.equals(publishedStamp)&&asset!=null)return true;
      cached=cache.get(stamp);
      if(cached!=null){
-      retirePublicationLocked();
+      // Switching to a preferred source does not invalidate the other source.
+      // Reuse still requires a fresh stamp check. Retire a failed higher rank.
+      boolean promoting=embedded==order.embeddedFirst()&&embedded!=publishedStatus.embedded();
+      if(!promoting)retirePublicationLocked();
       publishLocked(current,stamp,cached.value(),embedded,name);
      }
     }
@@ -369,7 +391,7 @@ final class LocalDiscService<T extends LocalDiscService.Pixels> implements AutoC
   diagnostic("LOCAL_CD_DEFAULT image draw failed");
  }
  private void trimRejectedLocked(){
-  while(rejected.size()>names.size()+NumberedDiscArtwork.LIMIT+1)rejected.remove(rejected.keySet().iterator().next());
+  while(rejected.size()>order.files().size()+NumberedDiscArtwork.LIMIT+1)rejected.remove(rejected.keySet().iterator().next());
  }
  private void clearLocked(){asset=null;publishedSong=null;publishedStamp=null;publishedStatus=ArtworkStatus.GENERATED;}
  private void removeLocked(Iterator<?> iterator,Cached<T> entry){

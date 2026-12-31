@@ -101,22 +101,81 @@ public class FlacPicturesTest {
       "ordered embedded inserts, damaged first page skipped");
   scans.turn(1);check(view.width()==44&&live==2,"second page");
   scans.turn(-1);check(view.width()==33&&live==2,"previous page cache");
+  scans.discover(dir,audio);scans.toggle();scans.jump(view.image(),1);
+  check(view.width()==44&&view.page()==1&&view.count()==2&&live==2,"direct embedded selection");
+  scans.jump(view.image(),0);
+  check(view.width()==33&&view.page()==0&&live==2,"cached embedded return");
   var art=Files.createDirectory(dir.resolve("Artwork"));
   var page=Files.write(art.resolve("内1.png"),pngWidth(88));
   scans.discover(dir,audio);check(view.width()==88&&view.count()==1&&scans.external(),"external group wins, no mixing");
   Files.write(page,bad);
   scans.discover(dir,audio);check(view.width()==33&&view.count()==2,"bad group fallback");
   var next=dir.resolve("two.flac");flac(next,picture(3,pngWidth(99)),picture(8,pngWidth(22)));
-  scans.discover(dir,next);check(view==null&&live==0,"no front or artist as insert");
+  scans.discover(dir,next);
+  check(view!=null&&view.width()==22&&view.count()==1&&live==1,"only the artist photo joins the booklet");
   check(FramingAlbumLibrary.rearCover(dir,next,null,()->false)==null,"no front as back");
   scans.clear();
+ }
+ static void extras(Path dir)throws Exception{
+  var audio=dir.resolve("Mixed.FLAC");
+  var blocks=new ArrayList<byte[]>();
+  for(int type:new int[]{19,10,6,5,3,0,4,5,2,20,1,18,7,9,8,11,12,13,14,15,16,17,21,-1}){
+   int w=type==5?blocks.size()+100:40+type;
+   blocks.add(picture(type,pngWidth(w)));
+  }
+  blocks.add(picture(8,"-->",pngWidth(90)));
+  blocks.add(picture(20,"-->",pngWidth(91)));
+  flac(audio,blocks.toArray(byte[][]::new));
+  var pictures=FlacPictures.booklet(audio,()->false);
+  check(pictures.stream().map(FlacPictures.Picture::type).toList().equals(
+      List.of(5,5,10,0,20,18,7,9,8,11,12,13,14,15,16,17)),"inserts first, then extras including the label logo in file order");
+  for(int type:new int[]{1,2,19,21,-1})
+   check(FlacPictures.find(audio,type,()->false).isEmpty(),"ignore icons, artist logos and unknowns "+type);
+  check(FlacPictures.find(audio,5,()->false).size()==2&&FlacPictures.find(audio,6,()->false).size()==1
+      &&FlacPictures.booklet(audio,()->true).isEmpty(),"exact lookup and cancellation");
+  check(FramingAlbumLibrary.rearCover(dir,audio,null,()->false).image().getWidth()==44,"type 4 only");
+  var scans=new BookletScans<Page>(Runnable::run,Runnable::run,(w,h,p)->new Page(),v->view=v);
+  scans.discover(dir,audio);scans.toggle();
+  check(view.width()==103&&view.count()==16,"first liner note");
+  scans.jump(view.image(),4);check(view.width()==60&&view.page()==4,"direct publisher logo");
+  scans.turn(1);check(view.width()==58&&view.page()==5,"illustration follows logo");
+  scans.jump(view.image(),8);check(view.width()==48&&view.page()==8,"direct artist photo");
+  scans.jump(view.image(),1);check(view.width()==107,"back to second liner note");
+  scans.turn(1);check(view.width()==50&&view.page()==2,"arrow crosses into photos");
+  var external=Files.createDirectory(dir.resolve("Artwork"));
+  Files.write(external.resolve("外置.png"),pngWidth(92));
+  scans.discover(dir,audio);
+  check(scans.external()&&view.count()==1&&view.width()==92,"whole external group overrides extras");
+  scans.clear();check(live==0,"release mixed pages");
+  var icons=dir.resolve("Icons.flac");
+  flac(icons,picture(1,pngWidth(32)),picture(2,pngWidth(31)),picture(3,pngWidth(33)),
+       picture(4,pngWidth(34)),picture(6,pngWidth(36)),picture(19,pngWidth(59)));
+  check(FlacPictures.booklet(icons,()->false).isEmpty(),"no booklet for artwork in other roles");
+  var labelDir=Files.createDirectory(dir.resolve("publisher"));
+  var logo=labelDir.resolve("Only.flac");
+  flac(logo,picture(20,pngWidth(60)));
+  scans.discover(labelDir,logo);
+  check(view!=null&&view.count()==1&&!scans.external(),"publisher logo alone exposes a booklet");
+  scans.toggle();
+  check(view.reading()&&view.width()==60&&!view.canTurn(1),"single publisher page");
+  check(FramingAlbumLibrary.rearCover(labelDir,logo,null,()->false)==null,"publisher logo is not a back cover");
+  scans.clear();check(live==0,"release publisher page");
+  blocks.clear();
+  for(int i=0;i<130;i++)blocks.add(picture(i==125?20:8,pngWidth(32+i)));
+  blocks.add(picture(5,pngWidth(95)));blocks.add(picture(5,pngWidth(96)));
+  blocks.add(picture(4,pngWidth(97)));blocks.add(picture(6,pngWidth(98)));
+  var longBook=dir.resolve("Long.flac");flac(longBook,blocks.toArray(byte[][]::new));
+  var many=FlacPictures.booklet(longBook,()->false);
+  check(many.size()==128&&many.get(0).type()==5&&many.get(1).type()==5&&many.get(127).type()==20
+      &&FlacPictures.find(longBook,4,()->false).size()==1&&FlacPictures.find(longBook,6,()->false).size()==1,
+      "128 shared pages, late notes preserved, dedicated artwork independent");
  }
  static void labels(Path dir)throws Exception{
   var audio=dir.resolve("private song.flac");
   var next=dir.resolve("two.flac");
   var blue=png(0xff0000ff);var red=png(0xffff0000);
   flac(audio,picture(3,red),picture(4,red),picture(6,new byte[24]),picture(6,blue));
-  flac(next,picture(3,red));
+  flac(next,picture(3,red),picture(5,red),picture(7,blue),picture(18,red),picture(19,blue),picture(20,red));
   var song=new AtomicReference<>(audio.toUri().toString());
   var made=new ArrayList<Asset>();
   var log=new ArrayList<String>();
@@ -137,7 +196,7 @@ public class FlacPicturesTest {
    check(service.drawCaseArtwork(old,song.get(),last.painted(),true,v->{throw new AssertionError("stale label");}).pending(),
        "pending file cannot borrow embedded pixels");
    service.poll();check(get(service,song.get())==null&&service.artworkStatus(song.get()).resolved(),
-      "front must not replace a missing media label");
+      "front, photos and logos must not replace a missing media label");
    song.set(old);service.poll();
    var custom=Files.write(dir.resolve("cd.png"),red);
    clock.addAndGet(1100000000);service.poll();
@@ -157,12 +216,13 @@ public class FlacPicturesTest {
   try{
    parse(Files.createDirectory(root.resolve("parse")));
    art(Files.createDirectory(root.resolve("art")));
+   extras(Files.createDirectory(root.resolve("extras")));
    labels(Files.createDirectory(root.resolve("labels")));
   }finally{
    try(var files=Files.walk(root)){
     for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);
    }
   }
-  System.out.println("PASS FLAC picture types 3/4/5/6, bounded seek, URI exclusion, priority, page order, cancellation, cache and file replacement");
+  System.out.println("PASS FLAC 0-20 role filtering, 128-page limit, ordering, direct jumps, cancellation, cache and replacement");
  }
 }

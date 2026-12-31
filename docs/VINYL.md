@@ -1,8 +1,8 @@
 # 彩胶唱片 · 六款花纹与配色图解
 
-SPW 数字化碟片 v1.22.0　·　[中文使用说明](README.md)　·　[English](VINYL_EN.md)
+SPW 数字化碟片 v1.23.0　·　[中文使用说明](README.md)　·　[English](VINYL_EN.md)
 
-打开根目录 `manual/` 中的[中文图文手册](../manual/SPW_Digital_Disc_v1.22.0_Guide.pdf)。第 4 页对比六款花纹和纯色盘面，第 5 页并排展示两个颜色窗口与手动取色步骤。
+打开根目录 `manual/` 中的[中文图文手册](../manual/SPW_Digital_Disc_v1.23.0_Guide.pdf)。第 4 页对比六款花纹和纯色盘面，第 5 页并排展示两个颜色窗口与手动取色步骤。
 
 ## 找不到手动取色
 
