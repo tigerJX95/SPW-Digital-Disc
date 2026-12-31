@@ -1,4 +1,4 @@
-# SPW 数字化碟片 v1.22.0 · 权限与本地文件
+# SPW 数字化碟片 v1.23.0 · 权限与本地文件
 
 [使用说明](README.md) · [English](#permissions-and-local-files)
 

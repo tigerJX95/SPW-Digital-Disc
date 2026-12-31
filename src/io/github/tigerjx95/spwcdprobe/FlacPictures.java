@@ -14,6 +14,7 @@ import java.util.function.BooleanSupplier;
  * never compressed payloads, decoded images, or open music files. */
 final class FlacPictures {
  static final int FRONT=3, BACK=4, INSERT=5, DISC=6;
+ private static final int OTHER=0, LEAD_ARTIST=7, ILLUSTRATION=18, PUBLISHER_LOGO=20;
  private static final int MAX_BLOCKS=2048, MAX_PER_TYPE=128, MAX_INDEXES=8;
  private static final long MAX_METADATA=512L<<20;
  private static final Map<Stamp,List<Picture>> indexes=new LinkedHashMap<>(16,.75f,true);
@@ -49,13 +50,27 @@ final class FlacPictures {
   }
  }
 
+ // RFC 9639 table 13. Include publisher/studio logos with the extras.
+ // File icons (1,2) and band/artist logos (19) stay out of the booklet.
+ private static boolean extra(int type){
+  return type==OTHER||(type>=LEAD_ARTIST&&type<=ILLUSTRATION)||type==PUBLISHER_LOGO;
+ }
+ static List<Picture> booklet(Path audio,BooleanSupplier stale){
+  return indexed(audio,stale).stream().filter(p->p.type()==INSERT||extra(p.type())).toList();
+ }
  static List<Picture> find(Path audio,int type,BooleanSupplier stale){
+  return matching(indexed(audio,stale),type);
+ }
+ private static List<Picture> indexed(Path audio,BooleanSupplier stale){
   if(!supports(audio)||audio.getParent()==null||stale.getAsBoolean())return List.of();
   try(var album=AlbumArtworkDirectory.open(audio.getParent())){
-   return find(album,album.stamp(audio),type,stale);
+   return indexed(album,album.stamp(audio),stale);
   }catch(IOException|RuntimeException unavailable){return List.of();}
  }
  static List<Picture> find(AlbumArtworkDirectory album,Stamp stamp,int type,BooleanSupplier stale)throws IOException{
+  return matching(indexed(album,stamp,stale),type);
+ }
+ private static List<Picture> indexed(AlbumArtworkDirectory album,Stamp stamp,BooleanSupplier stale)throws IOException{
   if(stamp==null||!supports(stamp.path())||stamp.size()<42)return List.of();
   check(stale);
   List<Picture> all;
@@ -72,6 +87,9 @@ final class FlacPictures {
     if(indexes.size()>MAX_INDEXES)indexes.remove(indexes.keySet().iterator().next());
    }
   }
+  return all;
+ }
+ private static List<Picture> matching(List<Picture> all,int type){
   if(all.isEmpty())return all;
   List<Picture> matches=null;
   for(var pic:all)if(pic.type()==type){
@@ -92,6 +110,7 @@ final class FlacPictures {
   if(read(channel,0,scratch,4).getInt()!=0x664c6143)return List.of();
   long pos=4;
   var items=new ArrayList<Picture>();
+  var extras=new ArrayList<Picture>();
   int[] count=new int[DISC+1];
   for(int n=0;n<MAX_BLOCKS;n++){
    check(stale);
@@ -104,9 +123,21 @@ final class FlacPictures {
       (n==0?(block!=0||size!=34):block==0))return List.of();
    if(block==6&&size>=32){
     var pic=picture(channel,scratch,stamp,pos,end);
-    if(pic!=null&&count[pic.type()]++<MAX_PER_TYPE)items.add(pic);
+    if(pic!=null){
+     if(extra(pic.type())){
+      if(extras.size()<MAX_PER_TYPE)extras.add(pic);
+     }else if(count[pic.type()]<MAX_PER_TYPE){
+      count[pic.type()]++;items.add(pic);
+     }
+    }
    }
-   if(header<0)return List.copyOf(items);
+   if(header<0){
+    // Even a late liner note has priority over earlier extras. Both
+    // groups retain file order and share the original 128-page budget.
+    int room=MAX_PER_TYPE-count[INSERT];
+    items.addAll(extras.subList(0,Math.min(room,extras.size())));
+    return List.copyOf(items);
+   }
    // Seek over padding, comments, and all unrelated pictures without reading their bytes.
    pos=end;
   }
@@ -115,7 +146,7 @@ final class FlacPictures {
  private static Picture picture(SeekableByteChannel channel,ByteBuffer b,Stamp stamp,long pos,long end)throws IOException{
   read(channel,pos,b,8);
   int type=b.getInt(),mime=b.getInt();
-  if(type<FRONT||type>DISC||mime<0||mime>64||pos+32+mime>end)return null;
+  if((!extra(type)&&(type<FRONT||type>DISC))||mime<0||mime>64||pos+32+mime>end)return null;
   read(channel,pos+8,b,mime+4);
   var media=new String(b.array(),0,mime,StandardCharsets.US_ASCII);
   // Linked images ("-->") are never followed. Validate the actual file separately.

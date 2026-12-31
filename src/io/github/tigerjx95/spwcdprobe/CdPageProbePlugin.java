@@ -3160,7 +3160,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
     }));
    stage="services";
    localDiscs=LocalDiscService.forPlayback(this::currentDiscSource,DiscImage.decoder(),()->discRevision.setValue(discRevision.getValue()+1),this::report);
-   localDiscs.setNames(displaySettings.getValue().localNames());
+   localDiscs.setOrder(displaySettings.getValue().lookupOrder());
    localDiscs.start();
    signatures=new CoverSignature(owner->javax.swing.SwingUtilities.invokeLater(()->{
     if(running&&signatures==owner)signatureRevision.setValue(signatureRevision.getValue()+1);
@@ -4092,6 +4092,17 @@ public final class CdPageProbePlugin extends SpwPlugin {
   if(hover.getValue()&&!scan.busy())
    caseHint(c,plan,density,center,JewelCaseRenderer.PAGE_TOP-.021f,label,SheetInk.LIGHT_GUARDED);
   c.endReplaceGroup();
+  c.startReplaceGroup(0x43444a50);
+  if(scan.count()>1){
+   var scope=frame.scanScope;
+   var number=caseControl(plan,density,.052f,JewelCaseRenderer.PAGE_TOP,.254f,
+       JewelCaseRenderer.PAGE_H,"跳转内页 "+(scan.page()+1)+" / "+scan.count());
+   BookletPagePicker.pagePicker(surface,number,scan.image(),scan.page(),scan.target(),scan.count(),
+       scan.unavailable(),side/density,index->{
+        if(frame.canBrowse(scope))frame.scans.jump(scan.image(),index);
+       },c,0);
+  }
+  c.endReplaceGroup();
  }
  // The hint is a paint-only sibling. It neither takes a click nor participates
  // in title layout. Only visible buttons own a hit area in the footer.
@@ -4381,7 +4392,7 @@ public final class CdPageProbePlugin extends SpwPlugin {
    if(raster!=null&&value.amount()>0&&appearance.style()==DiscSettings.Style.REEL
        &&appearance.reelColor()!=DiscSettings.ReelColor.RANDOM)raster.prepare(appearance.reelColor());
   }
-  if(localDiscs!=null)localDiscs.setNames(value.localNames());
+  if(localDiscs!=null)localDiscs.setOrder(value.lookupOrder());
   if(running&&(previous.motionStyle()!=value.motionStyle()||previous.packaging()!=value.packaging()
           ||(previous.amount()==0)!=(value.amount()==0))){
    synchronized(frames){for(var ref:frames){

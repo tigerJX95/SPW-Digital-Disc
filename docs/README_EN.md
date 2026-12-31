@@ -1,17 +1,20 @@
 # SPW Digital Disc
 
-[中文](README.md) · [English](README_EN.md) · [v1.22.0 changes](CHANGELOG_EN.md)
+[中文](README.md) · [English](README_EN.md) · [v1.23.0 changes](CHANGELOG_EN.md)
 
-> **Illustrated guides**　Open `manual/` at the top of the extracted plugin bundle or source archive. Read the [English illustrated guide](../manual/SPW_Digital_Disc_v1.22.0_Guide_EN.pdf) or the [中文图文手册](../manual/SPW_Digital_Disc_v1.22.0_Guide.pdf) offline. Pages 2–3 cover booklets and back covers. Pages 4–5 compare vinyl patterns and explain how to pick a color.
+> **Offline guides**　Open `manual/` in the extracted bundle or source archive. The [illustrated guide](../manual/SPW_Digital_Disc_v1.23.0_Guide_EN.pdf) covers booklets and back covers on pages 2–3, vinyl patterns and color picking on pages 4–5, and page jumps and disc priority on page 8. The [Mp3tag and FLAC guide](../manual/SPW_Digital_Disc_Mp3tag_FLAC_EN.pdf) explains picture types 0–20 and how the plugin chooses artwork. Both guides are also available in Chinese.
 
 Click an album cover in Salt Player to reveal a CD, black or colored vinyl, or an open reel. Choose a record case to browse the track list and read scanned pages alongside the disc.
 
-## v1.22.0
+## v1.23.0
 
 | Task | Start here |
 | --- | --- |
 | [Open your first case](#installation-and-use) | Ejection and packaging → Record case. Choose a jewel case or a gatefold |
+| [Jump to a booklet page](BOOKLET_EN.md#jump) | Click the page counter at the lower left, then choose a number. Use the top arrows for groups of 16. |
 | [Read a booklet or view the back cover](BOOKLET_EN.md) | Put an image in `Booklet/01.jpg`. The book is at the bottom of the track panel. The back cover is at the top right |
+| [Add pictures to FLAC in Mp3tag](FLAC_EN.md) | Use 3 for the front, 4 for the back, 5 for each booklet scan and **Media (6)** for the CD. [Check lookup order](FLAC_EN.md#priority) |
+| [Prefer a disc embedded in FLAC](FLAC_EN.md#priority) | Settings → Custom disc artwork lookup order → FLAC embedded first → Confirm. External files come first by default |
 | [Compare six colored vinyl patterns](VINYL_EN.md) | Disc style → Colored vinyl → Color and Pattern. Choose a fixed motif, Random or Solid |
 | [Pick a color or enter a hex code](VINYL_EN.md#where-is-pick-color) | Only in **Disc for this album → Colored vinyl → Color → Pick color** |
 | [Take out a disc](TRANSITION_STYLES.md#english) | Click 360° above the case, then the center disc button. Click again to put it back |
@@ -21,12 +24,12 @@ Click an album cover in Salt Player to reveal a CD, black or colored vinyl, or a
 
 ## Installation and use
 
-Extract `SPW_Digital_Disc_v1.22.0_Package.zip` first. Import only the `.spmod` file into Salt Player. The PDFs in `manual/` are for offline reading.
+Import `SPW_Digital_Disc_v1.23.0.spmod` into Salt Player. If you downloaded the ZIP bundle, extract it first. Only the plugin file is required.
 
-The Microsoft Store, Windows Steam and Linux Steam editions use the same `SPW_Digital_Disc_v1.22.0.spmod`. Compatibility depends on the interfaces the player provides. Installing the package requires no separate Java or build tools.
+The Microsoft Store, Windows Steam and Linux Steam editions use the same `SPW_Digital_Disc_v1.23.0.spmod`. Compatibility depends on the interfaces the player provides. Installing the package requires no separate Java or build tools.
 
 1. In the player's mod or plugin manager, import the local `.spmod`. Enable a single copy of **SPW Digital Disc**. Existing settings carry over.
-2. Grant `class-transform` and `library-read`. Enable the plugin, fully quit the player, restart it and verify that the manager shows `1.22.0`. Quit from the tray if closing the window merely hides it.
+2. Grant `class-transform` and `library-read`. Enable the plugin, fully quit the player, restart it and verify that the manager shows `1.23.0`. Quit from the tray if closing the window merely hides it.
 3. Play a track from a local drive or accessible network share. Click the playback bar to open the primary lyrics page. Click the album cover to open the secondary display. The initial settings are Slide and 50% exposure.
 4. For a case, open **出碟动画与包装** (Ejection and packaging), choose Record case, select a package and confirm. Go back to the lyrics page and click the cover again. Exposure at zero shows only the cover.
 
@@ -43,7 +46,7 @@ The Microsoft Store, Windows Steam and Linux Steam editions use the same `SPW_Di
 - **Cover CD** uses a copy of the artwork with a glass rim, a center hole and narrow silver rings. When neither a cover nor disc artwork is available, the native placeholder accompanies a blank silver disc.
 - **Black and colored vinyl** share fine grooves. For colored vinyl, choose the base color and motif separately. With playback rotation on, the label and pattern turn together. [Compare patterns](VINYL_EN.md)
 - **Open reel** accepts a cover or a solid finish. Pick silver, champagne gold, orange, ivory, graphite, wine red or Random. Silver is the default.
-- **Custom artwork** takes priority in this order — matching numbered image, generic image, FLAC disc picture, album style and global style. Transparent PNGs keep existing holes and transparency. The original files stay untouched.
+- **Custom artwork** uses external files first by default. You can give the current FLAC’s Media picture (type 6) priority. If neither source works, the plugin uses the album style, then the default style. Transparent PNGs keep their holes and transparency. The original files stay untouched.
 - **Slide and Roll** let you return by clicking the cover or disc, including mid-animation. Non-square covers keep their proportions. The disc emerges from the visible edge. The reflection follows both images. Rapid track changes settle on the final selection. [Motion and viewer controls](TRANSITION_STYLES.md#english)
 - **Record case** shows the full tray at any positive exposure. Use the track panel to select tracks and the booklet to read scans. The open case and 360° viewer share the packaging, disc and back cover.
 
@@ -57,7 +60,7 @@ The inner and outer spines pick up colors from the cover. Monochrome covers use 
 
 1. Place a JPG, JPEG or PNG in the album’s `Booklet` folder. If you already have images in `内页` or `Artwork`, keep the existing names. Set exposure above zero and select Record case.
 2. Play a track, open the lyrics page and click the album cover. When the lid is fully open, click the book at the bottom center of the left panel.
-3. Use the arrows to turn pages. Scroll over the image to zoom or double-click a detail. Drag with the left button when enlarged. Click the bottom list button to return to tracks.
+3. Use the arrows to turn pages, or click the page counter at the lower left and choose a number. For example, click `1 / 13` and select `10` to open page 10. Scroll over the image to zoom or double-click a detail. Drag with the left button when enlarged. Click the bottom list button to return to tracks.
 4. The upper-right picture buttons show the back cover and front cover. Their list button is separate from the one below the booklet.
 
 **Folder order.** The reader checks `Booklet`, `内页` and `Artwork` in order and uses the first group with a readable page. All three accept arbitrary names. Numbered scans come first, with `彩页2.jpg` before `彩页10.jpg`. Unnumbered images, including spine art and spectrograms, follow. Loose images next to music still need a name such as `booklet-01.jpg` or `内页02.png`. See [folder selection and sorting](BOOKLET_EN.md).
@@ -71,7 +74,7 @@ The track list, scans and cover pictures have different controls. A `back.jpg` f
 | View | How to navigate | Return |
 | --- | --- | --- |
 | Tracks | Use the bottom arrows for track pages. Hover over a long title to scroll it | Click the disc to close |
-| Booklet | Use the bottom arrows for scans. A single page needs no arrows. Double-click for 2× or fit, use the wheel for 1–8× and drag to pan | Click the list icon at the bottom center |
+| Booklet | For multiple scans, use the bottom arrows or click the page counter to choose a page in groups of up to 16. Double-click for 2× or fit, use the wheel for 1–8× and drag to pan | Click the list icon at the bottom center |
 | Front or back cover | Use the picture button at the top right to switch sides when a back cover exists | Click the rightmost list icon at the top |
 | 360° viewer | Open the case to see the selected page in full. Drag and scroll to control the case. A removed disc stays front-facing | Use Return at the far right to read or select tracks again |
 
@@ -92,8 +95,23 @@ Open the case to see the inner strip. Turn the closed case sideways in the 360°
 
 External back covers use the basenames `back` and `封底`, in that order. Each accepts PNG, JPG and JPEG, case-insensitively. Legacy Chinese filenames remain valid. Numbered disc folders share artwork from the parent directory, followed by the current disc folder and the embedded FLAC back cover.
 
-- **Image priority**　For each back cover, booklet or disc label, the plugin tries external artwork first, then the matching picture inside the current FLAC file, then the existing default. A custom disc image can coexist with an embedded back and booklet.
-- **Embedded artwork**　Local and shared native FLAC files support [PICTURE blocks](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.8) of types 4 (back), 5 (booklet, in file order), and 6 (disc label). PNG and JPEG are supported. Damaged images and linked resources are skipped. Other formats retain external lookup. SPW supplies the main playback cover.
+### Add pictures to FLAC in Mp3tag
+
+In Mp3tag for Windows, select the actual `.flac` file. Right-click the picture area in the Tag Panel and choose **Add cover…**. Check which picture is displayed, then right-click it and choose **Set cover type**. Set each picture separately and press **Ctrl+S** to save.
+
+| Picture | Mp3tag type | How the plugin uses it |
+| --- | --- | --- |
+| Front cover | Cover (front) · 3 | Framing preview. Salt Player supplies the main playback cover |
+| Back cover | Cover (back) · 4 | Stacked pictures at the top right of the track panel |
+| Lyrics or liner notes | Leaflet page · 5 | One page per scan in the order stored |
+| **CD face** | **Media · 6** | **Custom CD on the right, with PNG transparency preserved. No booklet page is added** |
+| Record label or studio logo | Publisher / studio logo · 20 | An extra after the booklet scans, accessible from the page picker |
+
+**The disc, back cover and booklet have independent lookups.** The custom disc order setting applies only to the CD. By default the plugin tries a matching numbered file, a generic file, then type 6. Choose FLAC embedded first to move type 6 ahead of both files. External back covers take priority over type 4. A readable external booklet supplies the whole book, even if it contains just one scan. Otherwise, type 5 pages come first, followed by artist photos, live shots, illustrations, record label logos and other extras in file order. File icons (1 and 2) and band or artist logos (19) are skipped.
+
+For example, `cd.png` beside the audio still allows an embedded back cover and booklet. A disc saved as Other (0) can appear among the extras. Change its picture type to **Media**. Editing the description alone has no effect.
+
+[Mp3tag instructions and all 21 types](FLAC_EN.md) · [Mixed sources and multi-disc examples](FLAC_EN.md#examples) · [Offline PDF](../manual/SPW_Digital_Disc_Mp3tag_FLAC_EN.pdf)
 
 [Illustrated booklet guide](BOOKLET_EN.md) · [Motion, 360° controls and package details](TRANSITION_STYLES.md#english)
 
@@ -220,14 +238,14 @@ For example, to keep the white border on the large cover and show only the artwo
 
 For example, use `D:\Music\Album\cd.png` alongside `D:\Music\Album\01.flac`, or `\\NAS\Music\Album\cd.png` alongside `\\NAS\Music\Album\01.flac`.
 
-| Priority | Filename |
+| Default order for generic images | Filename |
 | --- | --- |
 | 1 | `cd.png` |
 | 2 | `cd.jpg` |
 | 3 | `disc.png` |
 | 4 | `disc.jpg` |
 
-**Multiple discs in one folder.** Keep the WAV files, their CUE sheets and the images together. The plugin reads the explicit disc marker in the physical audio filename. Tracks on the same WAV share the same disc face.
+**Multiple discs in one folder.** Keep the WAV files, their CUE sheets and the images together. The plugin checks for an explicit disc number of 2 or higher from Salt Player, then a numbered disc folder, then a disc marker in the physical audio filename. Tracks on the same WAV share the same disc face.
 
 | Audio file | Example matching images (choose one) |
 | --- | --- |
@@ -237,11 +255,24 @@ For example, use `D:\Music\Album\cd.png` alongside `D:\Music\Album\01.flac`, or 
 
 Use CD, Disc or Disk in any letter case and a number from 1 to 999 with up to three digits. Spaces, periods, hyphens and underscores can separate the marker and number. Numbered images use PNG, JPG or JPEG. Disk follows the Disc preference and JPEG follows JPG.
 
-The plugin tries matching numbered files in your preferred order, then the shared names above in the same order, then an embedded FLAC media label and finally the existing generated style. Missing or conflicting markers skip the numbered step. Track numbers and years alone have no effect. Existing arrangements such as `CD1/cd.png` and `CD2/cd.png` still work.
+For external artwork, the plugin checks matching numbered files first, then generic files. Both passes use the filename order you choose. Missing or conflicting markers skip the numbered step. Track numbers and years alone have no effect. Existing arrangements such as `CD1/cd.png` and `CD2/cd.png` still work.
 
 Use lowercase filenames for shared images. Lookups use the access rights of the account running the player. HTTP and HTTPS streaming URLs are excluded from artwork lookup.
 
-In plugin settings, click “自定义盘面查找顺序” (Custom disc artwork lookup order), drag the four rows into the desired order, and click Confirm. The top row is checked first. Reset restores the order shown above. The footer identifies the source for the current track, such as a custom image named `cd.png` or a CD-style disc generated from the album cover. The saved lookup order applies to all tracks.
+### Choose which disc image to use
+
+Open **Custom disc artwork lookup order** (自定义盘面查找顺序) in plugin settings. Choose a source and click **Confirm** (确认). This applies to all tracks. The current track is checked again in the background without a restart.
+
+| Option | Lookup order |
+| --- | --- |
+| External files first (外置图片优先, default) | Matching numbered file → generic file → Media (type 6) in the current FLAC |
+| FLAC embedded first (FLAC 内嵌优先) | Media (type 6) in the current FLAC → matching numbered file → generic file |
+
+A missing or unreadable image falls through to the next candidate. If the file contains several type 6 pictures, the first one that decodes wins. Other audio formats use external images. If neither source works, the plugin uses the album style, then the default style.
+
+Drag the four filenames or select a row and press **Alt + ↑ / ↓**. Switching sources keeps those ranks. **Reset** (恢复默认) restores both external priority and the default filenames shown above. Click **Confirm** to save, or **Cancel** (取消) to discard the changes.
+
+The footer identifies the active source, such as “使用自定义图片 cd.png” for an external file or “使用 FLAC 内嵌盘面” for an embedded disc. [See the example and Mp3tag instructions](FLAC_EN.md#priority).
 
 For a transparent background or center hole, use a PNG with those transparent areas already prepared.
 
@@ -267,7 +298,7 @@ Custom artwork counts toward the cache at its actual display size. For example, 
 
 ## Settings
 
-Open SPW Digital Disc settings in the plugin manager. Settings are restored after a restart. The plugin stores the custom disc artwork lookup order in its disc appearance settings and carries over the previous order when upgrading.
+Open SPW Digital Disc settings in the plugin manager. Settings are restored after a restart. The plugin stores the custom disc artwork lookup order in its disc appearance settings and keeps your previous filename order on upgrade. Older profiles start with external files first.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
@@ -279,7 +310,7 @@ Open SPW Digital Disc settings in the plugin manager. Settings are restored afte
 | Disc for this album (当前专辑盘面样式) | Inherits the default | **Only this editor offers Pick color and hex input.** [Pick, save or reset a color](#pick-a-color-for-the-current-album) |
 | Eject/retract speed | Standard | Slow, Standard or Fast for the cover transition and disc travel |
 | Disc rotation speed | Standard | Applies when rotation is enabled. Slow, Standard and Fast take about 30, 20 and 12 seconds per turn |
-| Custom disc artwork lookup order | Order shown above | Open the editor and drag the four filenames to set their priority |
+| Custom disc artwork lookup order | External files first | Choose which source to try first and rank the four filenames for both numbered and generic files |
 | Cover cropping and disc framing | Original framing | Set the secondary cover crop and disc framing separately. Source files stay unchanged. |
 
 Front mode moves the complete disc with a short uniform fade at entry and exit. Front and back modes share the same travel. At exposure 100, the cover and disc barely overlap, so layer order has little visible effect. The native slider can display decimals. Rendering rounds to an integer percentage, so `50.062717` is treated as 50.
@@ -399,7 +430,7 @@ If using PowerShell, configure the same environment variables and run this in th
 After the build reports `BUILD SUCCESSFUL`, look in the source directory's `dist` folder for:
 
 ```text
-SPW_Digital_Disc_v1.22.0.spmod
+SPW_Digital_Disc_v1.23.0.spmod
 ```
 
 This is the installation package that SPW can import. You do not need to ZIP the entire source directory or rename its extension. The `build` directory contains intermediate build output, not the installation package.
@@ -447,4 +478,4 @@ I wanted to bring this digital record experience to Salt Player: enjoying the co
 
 Work on disc handling, booklets and packaging comes before the turntable and moving tonearm. A cassette deck, a reel-to-reel deck and SPW Music Wallpaper integration remain possible future additions.
 
-[v1.22.0 release notes](CHANGELOG_EN.md) · [Transition styles](TRANSITION_STYLES.md#english) · [Cover signature settings](COVER_SIGNATURE.md#english) · [Previous versions](CHANGELOG_HISTORY.md) (Chinese)
+[v1.23.0 release notes](CHANGELOG_EN.md) · [Transition styles](TRANSITION_STYLES.md#english) · [Cover signature settings](COVER_SIGNATURE.md#english) · [Previous versions](CHANGELOG_HISTORY_EN.md)

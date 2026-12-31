@@ -358,7 +358,7 @@ public class CasePackagingTest implements AutoCloseable {
  }
  private static DiscSettings.Values settings(DiscSettings.Packaging kind){
   var old=DiscSettings.DEFAULT;
-  return new DiscSettings.Values(50,false,false,old.appearance(),old.motionSpeed(),old.rotationSpeed(),old.localNames(),
+  return new DiscSettings.Values(50,false,false,old.appearance(),old.motionSpeed(),old.rotationSpeed(),old.lookupOrder(),
       old.trimCover(),old.albumStyles(),old.albumFramings(),DiscMotionStyle.JEWEL_CASE,kind);
  }
  @SuppressWarnings("unchecked")

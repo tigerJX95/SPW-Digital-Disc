@@ -227,9 +227,9 @@ final class DiscSettings implements AutoCloseable {
  record CoverFraming(CoverWhiteBorders.Mode mode,Map<AlbumKey,AlbumFraming> albums,Map<String,FramingChoice> presets){
   AlbumFraming forAlbum(AlbumKey album){return album==null?AlbumFraming.FOLLOW:albums.getOrDefault(album,AlbumFraming.FOLLOW);}
  }
- record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,List<String> localNames,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings,DiscMotionStyle motionStyle,Packaging packaging){
+ record Values(int amount,boolean front,boolean rotate,Appearance appearance,DiscSpeed motionSpeed,DiscSpeed rotationSpeed,LocalDiscService.LookupOrder lookupOrder,CoverWhiteBorders.Mode trimCover,Map<AlbumKey,Appearance> albumStyles,Map<AlbumKey,AlbumFraming> albumFramings,DiscMotionStyle motionStyle,Packaging packaging){
   Values(int amount,boolean front,boolean rotate,boolean vinyl,DiscSpeed motionSpeed,DiscSpeed rotationSpeed){
-   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.DEFAULT_NAMES,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC,Packaging.JEWEL);
+   this(amount,front,rotate,new Appearance(vinyl?Style.BLACK_VINYL:Style.CD,VinylColor.BLUE),motionSpeed,rotationSpeed,LocalDiscService.LookupOrder.DEFAULT,CoverWhiteBorders.Mode.OFF,Map.of(),Map.of(),DiscMotionStyle.CLASSIC,Packaging.JEWEL);
   }
   Values(int amount,boolean front,boolean rotate,boolean vinyl){this(amount,front,rotate,vinyl,DiscSpeed.STANDARD,DiscSpeed.STANDARD);}
   Appearance appearanceFor(AlbumKey album){return album==null?appearance:albumStyles.getOrDefault(album,appearance);}
@@ -247,7 +247,7 @@ final class DiscSettings implements AutoCloseable {
  private Thread preferenceThread;
  private volatile Map<AlbumKey,Appearance> albumStyles=Map.of();
  private volatile CoverFraming coverFraming;
- private volatile List<String> localOrder=LocalDiscService.DEFAULT_NAMES;
+ private volatile LocalDiscService.LookupOrder localOrder=LocalDiscService.LookupOrder.DEFAULT;
  // The host can hand the native list a different helper from getConfig().
  // Keep the last native snapshot even if its EDT publication is still queued.
  private final Object snapshotLock=new Object();
@@ -560,24 +560,23 @@ final class DiscSettings implements AutoCloseable {
   }catch(RuntimeException invalid){return false;}
   return false;
  }
- List<String> order(){return localOrder;}
- synchronized boolean saveOrder(List<String> order){
+ LocalDiscService.LookupOrder order(){return localOrder;}
+ synchronized boolean saveOrder(LocalDiscService.LookupOrder next){
   if(!active)return false;
   try{
-   var next=LocalDiscService.candidateNames(String.join(",",order));
    manager.getConfig("config.json");
-   if(!persistSetting(LOCAL_NAMES_KEY,String.join(",",next)))return false;
+   if(!persistSetting(LOCAL_NAMES_KEY,next.encode()))return false;
    localOrder=next;
    appearanceChanged();
    return true;
   }catch(RuntimeException invalid){return false;}
  }
- private List<String> readOrder(ConfigHelper runtimeConfig){
+ private LocalDiscService.LookupOrder readOrder(ConfigHelper runtimeConfig){
   String saved=storedOrder(appearanceConfig);
-  if(!saved.isBlank())return LocalDiscService.candidateNames(saved);
+  if(!saved.isBlank())return LocalDiscService.LookupOrder.parse(saved);
   String legacy=storedOrder(runtimeConfig);
-  var order=LocalDiscService.candidateNames(legacy);
-  if(!legacy.isBlank())persistSetting(LOCAL_NAMES_KEY,String.join(",",order));
+  var order=LocalDiscService.LookupOrder.parse(legacy);
+  if(!legacy.isBlank())persistSetting(LOCAL_NAMES_KEY,order.encode());
   return order;
  }
  private static String storedOrder(ConfigHelper config){
@@ -638,7 +637,7 @@ final class DiscSettings implements AutoCloseable {
   synchronized(snapshotLock){
    savedTransition=next;
    var v=latest;
-   queue(new Values(v.amount(),v.front(),v.rotate(),v.appearance(),v.motionSpeed(),v.rotationSpeed(),v.localNames(),
+   queue(new Values(v.amount(),v.front(),v.rotate(),v.appearance(),v.motionSpeed(),v.rotationSpeed(),v.lookupOrder(),
        v.trimCover(),v.albumStyles(),v.albumFramings(),next.style(),next.packaging()));
   }
   return true;

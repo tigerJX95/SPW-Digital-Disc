@@ -70,7 +70,7 @@ public class HostDiagnosticsTest {
    check(updates.size()==2&&updates.getFirst().equals("settings")&&updates.getLast().contains("仍可打开插件设置"),
        "one setup and one useful warning across repeated start");
    var order=List.of("disc.jpg","disc.png","cd.jpg","cd.png");
-   check(settings.saveOrder(order),"usable local settings during degraded startup");
+   check(settings.saveOrder(new LocalDiscService.LookupOrder(order,false)),"usable local settings during degraded startup");
    check(DiscSettingsTest.helper(config.resolveSibling(DiscSettings.APPEARANCE_CONFIG))
        .get(DiscSettings.LOCAL_NAMES_KEY,"").equals(String.join(",",order)),"saved order persists");
    if(missing.contains(PluginPermission.LIBRARY_READ))check(!FramingAlbumLibrary.canReadLibrary(),"library unavailable without permission");

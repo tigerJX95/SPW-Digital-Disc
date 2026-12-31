@@ -143,7 +143,7 @@ public final class PrimaryEntryTest {
  static DiscSettings.Values layout(DiscMotionStyle style,DiscSettings.Packaging pack){
   var d=DiscSettings.DEFAULT;
   return new DiscSettings.Values(100,false,true,d.appearance(),d.motionSpeed(),d.rotationSpeed(),
-      d.localNames(),d.trimCover(),d.albumStyles(),d.albumFramings(),style,pack);
+      d.lookupOrder(),d.trimCover(),d.albumStyles(),d.albumFramings(),style,pack);
  }
  private void resume(CdPageProbePlugin plugin,DiscMotionStyle style,DiscSettings.Packaging pack,String mode)throws Exception{
   var values=(MutableState<DiscSettings.Values>)field(plugin.getClass(),"displaySettings").get(plugin);

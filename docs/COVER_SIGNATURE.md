@@ -1,6 +1,6 @@
 # 封面签名
 
-SPW Digital Disc v1.22.0 · [使用说明](README.md) · [User guide](README_EN.md)
+SPW Digital Disc v1.23.0 · [使用说明](README.md) · [User guide](README_EN.md)
 
 [English](#english)
 

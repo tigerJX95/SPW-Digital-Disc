@@ -88,7 +88,7 @@ public final class NumberedDiscArtworkTest {
    Files.write(dir.resolve("cd.png"),blue);expect(s,b,"cd.png",BLUE);
    song.set(a);expect(s,a,"disc1.jpg",RED);
    Files.write(dir.resolve("CD1.JPG"),green);expect(s,a,"CD1.JPG",GREEN);
-   s.setNames(LocalDiscService.candidateNames("disc.jpg,cd.png"));expect(s,a,"disc1.jpg",RED);
+   s.setOrder(new LocalDiscService.LookupOrder(LocalDiscService.candidateNames("disc.jpg,cd.png"),false));expect(s,a,"disc1.jpg",RED);
    Files.write(one,new byte[]{1});expect(s,a,"CD1.JPG",GREEN);
    Files.delete(dir.resolve("CD1.JPG"));expect(s,a,"cd.png",BLUE);
    Files.delete(dir.resolve("cd.png"));expect(s,a,null,0);

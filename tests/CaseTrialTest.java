@@ -71,7 +71,7 @@ public final class CaseTrialTest {
   long now=1_000_000_000L;
   set(f,"casePackaging",box);set(f,"nativeLyrics",true);
   for(var style:List.of(DiscMotionStyle.ROLLING,DiscMotionStyle.JEWEL_CASE)){
-   config.setValue(new DiscSettings.Values(100,v.front(),v.rotate(),v.appearance(),v.motionSpeed(),v.rotationSpeed(),v.localNames(),
+   config.setValue(new DiscSettings.Values(100,v.front(),v.rotate(),v.appearance(),v.motionSpeed(),v.rotationSpeed(),v.lookupOrder(),
        v.trimCover(),v.albumStyles(),v.albumFramings(),style,box));
    boolean allow=style==DiscMotionStyle.ROLLING||mode==CaseTrial.A;
    check((SecondaryWarmupTest.page(player,now)==TransitionWarmup.Page.PRIMARY)==allow,"primary "+mode+style);

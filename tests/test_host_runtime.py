@@ -19,7 +19,7 @@ CHECKS = (
     "HostBindingsTest", "HostEntryTest", "HostLifecycleTest", "HostDiagnosticsTest", "HostArtworkTaskTest",
     "CoverHandoffTest", "CoverAvailabilityTest", "CoverSelectionTest", "CaseClockTest",
     "FramePacingTest", "LocalDiscServiceTest", "LocalDiscReuseTest", "LocalDiscRetryTest",
-    "BookletZoomTest", "BookletScansTest", "BookletScopeTest", "BookletQueueTest",
+    "BookletZoomTest", "BookletScansTest", "FlacPicturesTest", "DiscPriorityTest", "BookletScopeTest", "BookletQueueTest",
     "BookletCueBoundaryTest", "DiscIdentityTest", "AlbumPickerRecoveryTest",
     "GeneratedCdRecoveryTest",
 )

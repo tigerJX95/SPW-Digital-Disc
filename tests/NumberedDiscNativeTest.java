@@ -96,10 +96,24 @@ public final class NumberedDiscNativeTest {
     Files.write(folder.resolve("disc3.jpg"),red);
     read(service,playing.get(),0xffff0000);
     check("disc3.jpg".equals(service.artworkStatus(playing.get()).fileName()),"new numbered file replaces embedded");
+    var song=playing.get();
+    mounted(player,service,song,song,0xffff0000);
+    service.setOrder(new LocalDiscService.LookupOrder(LocalDiscService.DEFAULT_NAMES,true));
+    read(service,song,0xff00ff00);
+    check(service.artworkStatus(song).embedded(),"embedded preference wins over a numbered disc");
+    mounted(player,service,song,song,0xff00ff00);
+    service.setOrder(LocalDiscService.LookupOrder.DEFAULT);
+    read(service,song,0xffff0000);
+    mounted(player,service,song,song,0xffff0000);
+    FlacPicturesTest.flac(flac,FlacPicturesTest.picture(6,new byte[24]));
+    service.setOrder(new LocalDiscService.LookupOrder(LocalDiscService.DEFAULT_NAMES,true));
+    read(service,song,0xffff0000);
+    check(!service.artworkStatus(song).embedded(),"unreadable media picture falls back to numbered file");
+    mounted(player,service,song,song,0xffff0000);
    }
   }finally{
    try(var files=Files.walk(folder)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}
   }
-  System.out.println("PASS numbered JPG and PNG with Skia, simulated CUE handoffs, same-name framing, FLAC type 6 fallback and replacement");
+  System.out.println("PASS numbered JPG and PNG with Skia, simulated CUE handoffs, same-name framing, FLAC type 6 priority changes, fallback and mounted pixels");
  }
 }

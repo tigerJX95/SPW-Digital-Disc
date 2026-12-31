@@ -29,7 +29,7 @@ import java.util.function.Supplier;
 import javax.swing.*;
 import javax.swing.event.MouseInputAdapter;
 
-/** Opens the four-item ordering editor from the host's preference button. */
+/** Opens the disc source and filename ordering editor from the host's preference button. */
 public final class DiscOrderDialog implements AutoCloseable {
  static final Color TEXT=new Color(0xeaf0f4);
  static final Color MUTED=new Color(0xb9c5ce);
@@ -104,11 +104,26 @@ public final class DiscOrderDialog implements AutoCloseable {
   return lookup;
  }
 
- private static JComponent content(List<String> order,Predicate<List<String>> saveOrder,Runnable close,
+ static JComponent content(LocalDiscService.LookupOrder order,Predicate<LocalDiscService.LookupOrder> saveOrder,Runnable close,
      Supplier<CompletableFuture<DiscSettings.ArtworkSource>> readStatus){
   var model=new DefaultListModel<String>();
-  model.addAll(order);
-  var list=new JList<>(model);
+  model.addAll(order.files());
+  var sources=new ButtonGroup();
+  var external=DiscAppearanceDialog.option("外置图片优先","external",sources,!order.embeddedFirst(),null);
+  var embedded=DiscAppearanceDialog.option("FLAC 内嵌优先","flac",sources,order.embeddedFirst(),null);
+  var priority=new JPanel(new GridLayout(1,2,10,0));
+  priority.setOpaque(false);
+  priority.add(external);priority.add(embedded);
+  var sequence=label(" ",14,Font.PLAIN,MUTED);
+  Runnable refreshSequence=()->sequence.setText(embedded.isSelected()
+      ?"FLAC 内嵌盘面（类型 6） → 同碟号图片 → 通用图片"
+      :"同碟号图片 → 通用图片 → FLAC 内嵌盘面（类型 6）");
+  embedded.addItemListener(event->refreshSequence.run());
+  refreshSequence.run();
+  var list=new JList<>(model){
+   // Keep the rank visible when a short display needs a vertical scrollbar.
+   @Override public boolean getScrollableTracksViewportWidth(){return true;}
+  };
   list.setOpaque(false);
   list.setCellRenderer(new OrderRow());
   list.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -145,6 +160,7 @@ public final class DiscOrderDialog implements AutoCloseable {
     KeyStroke.getKeyStroke("alt DOWN"),JComponent.WHEN_FOCUSED);
   var reset=new ActionButton("恢复默认",false);
   reset.addActionListener(event->{
+   external.setSelected(true);
    model.clear();
    model.addAll(LocalDiscService.DEFAULT_NAMES);
    list.clearSelection();
@@ -153,11 +169,13 @@ public final class DiscOrderDialog implements AutoCloseable {
   cancel.addActionListener(event->close.run());
   var confirm=new ActionButton("确认",true);
   confirm.addActionListener(event->{
-   var orderToSave=Collections.list(model.elements());
+   var orderToSave=new LocalDiscService.LookupOrder(Collections.list(model.elements()),embedded.isSelected());
+   external.setEnabled(false);embedded.setEnabled(false);
    list.setEnabled(false);reset.setEnabled(false);cancel.setEnabled(false);confirm.setEnabled(false);
    DiscAppearanceDialog.runSave(()->saveOrder.test(orderToSave),saved->{
     if(!list.isDisplayable())return;
     if(saved){close.run();return;}
+    external.setEnabled(true);embedded.setEnabled(true);
     list.setEnabled(true);reset.setEnabled(true);cancel.setEnabled(true);confirm.setEnabled(true);
     JOptionPane.showMessageDialog(list,"无法保存自定义盘面查找顺序。","保存失败",JOptionPane.ERROR_MESSAGE);
    });
@@ -169,9 +187,13 @@ public final class DiscOrderDialog implements AutoCloseable {
   var hint=new JPanel(new BorderLayout(12,0));
   hint.setOpaque(false);
   hint.setBorder(BorderFactory.createEmptyBorder(0,0,0,4));
-  hint.add(label("拖动以重新排序",16,Font.BOLD,TEXT),BorderLayout.CENTER);
+  hint.add(label("外置图片顺序 · 拖动调整",16,Font.BOLD,TEXT),BorderLayout.CENTER);
   hint.add(reset,BorderLayout.EAST);
-  heading.add(label("多碟优先匹配同号图片，如 cd1.png 或 disc1.jpg",14,Font.PLAIN,MUTED),BorderLayout.CENTER);
+  var sourcePanel=new JPanel(new BorderLayout(0,6));
+  sourcePanel.setOpaque(false);
+  sourcePanel.add(priority,BorderLayout.NORTH);
+  sourcePanel.add(sequence,BorderLayout.CENTER);
+  heading.add(sourcePanel,BorderLayout.CENTER);
   heading.add(hint,BorderLayout.SOUTH);
 
   var actions=new JPanel(new GridLayout(1,2,14,0));

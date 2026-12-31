@@ -1,8 +1,8 @@
 # Colored vinyl · Pattern and color guide
 
-SPW Digital Disc v1.22.0 · [User guide](README_EN.md) · [中文](VINYL.md)
+SPW Digital Disc v1.23.0 · [User guide](README_EN.md) · [中文](VINYL.md)
 
-See the [English illustrated guide](../manual/SPW_Digital_Disc_v1.22.0_Guide_EN.pdf) in `manual/`. Page 4 compares the six motifs with a solid record. Page 5 shows the two color editors side by side and walks through Pick color.
+See the [English illustrated guide](../manual/SPW_Digital_Disc_v1.23.0_Guide_EN.pdf) in `manual/`. Page 4 compares the six motifs with a solid record. Page 5 shows the two color editors side by side and walks through Pick color.
 
 ## Where is Pick color?
 

@@ -102,7 +102,7 @@ final class EntryTraceTest {
   for(var packaging:List.of(GATEFOLD,JEWEL)){
    var frame=constructor.newInstance(plugin);
    state.setValue(new DiscSettings.Values(50,d.front(),d.rotate(),d.appearance(),d.motionSpeed(),
-       d.rotationSpeed(),d.localNames(),d.trimCover(),d.albumStyles(),d.albumFramings(),
+       d.rotationSpeed(),d.lookupOrder(),d.trimCover(),d.albumStyles(),d.albumFramings(),
        DiscMotionStyle.JEWEL_CASE,packaging));
    primary.setBoolean(frame,true);
    visible.invoke(frame,true);

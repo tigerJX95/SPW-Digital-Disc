@@ -78,7 +78,7 @@ public class DiscSettingsTest {
        &&current.get().amount()==68&&current.get().appearance().equals(selection),"native choice overwritten by default dialog");
    check(settings.saveAlbumAppearance(album,selection),"save album");
    check(settings.saveCoverFraming(CoverWhiteBorders.Mode.RIGHT,album,AlbumFraming.FOLLOW),"save crop");
-   check(settings.saveOrder(List.of("cd.jpg","disc.png")),"order save");
+   check(settings.saveOrder(new LocalDiscService.LookupOrder(List.of("cd.jpg","disc.png"),false)),"order save");
    flush();
    check(current.get().motionStyle()==DiscMotionStyle.JEWEL_CASE&&current.get().packaging()==Packaging.GATEFOLD
        &&current.get().amount()==68&&current.get().appearanceFor(album).equals(selection),"native choice overwritten by plugin dialogs");
@@ -364,12 +364,12 @@ public class DiscSettingsTest {
   var revisions=new ArrayList<DiscSettings.Values>();
   var manager=new Manager(file,runtime);
   try(var settings=new DiscSettings(manager,revisions::add)){
-   check(settings.order().equals(oldOrder)&&manager.appearance.get(DiscSettings.LOCAL_NAMES_KEY,"").equals(original),
+   check(settings.order().files().equals(oldOrder)&&manager.appearance.get(DiscSettings.LOCAL_NAMES_KEY,"").equals(original),
        "legacy lookup order migrates on start");
-   check(settings.saveOrder(newOrder),"new lookup order saves to the plugin file");
+   check(settings.saveOrder(new LocalDiscService.LookupOrder(newOrder,false)),"new lookup order saves to the plugin file");
    staleNative.set(DiscExposure.KEY,75f);check(staleNative.save(),"native slider saves a stale runtime snapshot");
    manager.fire(staleNative);flush();
-   check(revisions.getLast().amount()==75&&revisions.getLast().localNames().equals(newOrder),
+   check(revisions.getLast().amount()==75&&revisions.getLast().lookupOrder().files().equals(newOrder),
        "native file changes still apply while the independent order survives");
   }
   var restarted=new Manager(file,helper(file));
@@ -382,8 +382,8 @@ public class DiscSettingsTest {
    @Override public ConfigHelper getConfig(String name){
     return name.equals(DiscSettings.APPEARANCE_CONFIG)?failing:super.getConfig(name);
    }
-  },value->check(value.localNames().equals(newOrder),"restart uses the independent order"))){
-   check(!settings.saveOrder(oldOrder)&&settings.order().equals(newOrder),
+  },value->check(value.lookupOrder().files().equals(newOrder),"restart uses the independent order"))){
+   check(!settings.saveOrder(new LocalDiscService.LookupOrder(oldOrder,true))&&settings.order().equals(new LocalDiscService.LookupOrder(newOrder,false)),
        "a throwing save leaves the editor and published order on the saved value");
    check(restarted.appearance.get(DiscSettings.LOCAL_NAMES_KEY,"").equals(String.join(",",newOrder)),
        "a throwing save also restores the helper's in-memory value");
@@ -453,15 +453,15 @@ public class DiscSettingsTest {
   config.set(DiscExposure.KEY,"bad");manager.fire();flush();check(values.get(values.size()-1)==50,"malformed stored value returns to default");
   config.set(DiscExposure.KEY,500f);manager.fire();flush();check(values.get(values.size()-1)==100,"out-of-range value clamped");
   var order=List.of("disc.png","cd.jpg","cd.png","disc.jpg");
-  check(settings.saveOrder(order),"save ordered filenames using host storage");
+  check(settings.saveOrder(new LocalDiscService.LookupOrder(order,false)),"save ordered filenames using host storage");
   flush();
-  check(settings.order().equals(order),"editor reloads saved order");
+  check(settings.order().files().equals(order),"editor reloads saved order");
   int before=values.size();var late=manager.listeners.get(0);
   SwingUtilities.invokeAndWait(()->{config.set(DiscExposure.KEY,0f);manager.fire();settings.close();});flush();
   late.accept(config);flush();check(values.size()==before&&manager.listeners.isEmpty()&&manager.closes==1,"close removes listener, closes owned manager and ignores queued/late updates");
   settings.close();check(manager.closes==1,"idempotent close");
   Manager restored=new Manager(file,helper(file));var restart=new ArrayList<Integer>();
-  try(DiscSettings next=new DiscSettings(restored,v->{restart.add(v.amount());check(v.localNames().getFirst().equals("disc.png"),"restore ordered filenames");})){check(restart.equals(List.of(75)),"saving search priority leaves unsaved runtime settings out of the host file");}
+  try(DiscSettings next=new DiscSettings(restored,v->{restart.add(v.amount());check(v.lookupOrder().files().getFirst().equals("disc.png"),"restore ordered filenames");})){check(restart.equals(List.of(75)),"saving search priority leaves unsaved runtime settings out of the host file");}
   nativeChoicesSurviveAppearanceSave();
   appearanceSurvivesNativeSliderSave();
   orderMigrationAndFailedWrite();
